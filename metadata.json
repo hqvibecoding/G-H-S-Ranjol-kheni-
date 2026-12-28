@@ -1,0 +1,6 @@
+{
+  "name": "St. Austin's College Legacy Portal (Sample Preview)",
+  "description": "A white glassmorphism digital college identity and legacy portal showcasing faculty, academic results, events, sports achievements, and graduating batch memories.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
