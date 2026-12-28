@@ -59,7 +59,7 @@ service cloud.firestore {
         'address', 'email', 'phone', 'isSamplePreview', 'updatedAt'
       ]) && data.keys().hasOnly([
         'name', 'shortName', 'tagline', 'establishedYear', 'about',
-        'address', 'email', 'phone', 'heroImageUrl', 'websiteUrl',
+        'address', 'email', 'phone', 'heroImageUrl', 'heroImages', 'websiteUrl',
         'instagramUrl', 'linkedinUrl', 'youtubeUrl',
         'cloudinaryCloudName', 'cloudinaryUploadPreset',
         'isSamplePreview', 'updatedAt'
@@ -73,6 +73,7 @@ service cloud.firestore {
       && isStr(data.email, 5, 120)
       && isStr(data.phone, 5, 40)
       && (!('heroImageUrl' in data) || isStr(data.heroImageUrl, 0, 1024))
+      && (!('heroImages' in data) || isValidStringList(data.heroImages, 10))
       && (!('websiteUrl' in data) || isStr(data.websiteUrl, 0, 512))
       && (!('instagramUrl' in data) || isStr(data.instagramUrl, 0, 512))
       && (!('linkedinUrl' in data) || isStr(data.linkedinUrl, 0, 512))
@@ -91,18 +92,19 @@ service cloud.firestore {
       ]) && data.keys().hasOnly([
         'fullName', 'subject', 'department', 'teachingLevel', 'shortIntro',
         'qualifications', 'degreesAndCerts', 'experienceYears', 'achievements',
-        'verifiedDetails', 'photoUrl', 'portraitTheme', 'displayOrder',
+        'achievementPhotos', 'verifiedDetails', 'photoUrl', 'portraitTheme', 'displayOrder',
         'isSample', 'createdAt', 'updatedAt'
       ])
       && isStr(data.fullName, 2, 100)
       && isStr(data.subject, 2, 100)
       && isStr(data.department, 2, 100)
-      && data.teachingLevel in ['Primary', 'Middle School', 'High School', 'Science', 'Commerce', 'Arts']
+      && data.teachingLevel in ['Primary', 'Middle School', 'High School', 'Science', 'Commerce', 'Arts', 'HR', 'Clerk', 'Peon']
       && isStr(data.shortIntro, 10, 400)
       && isStr(data.qualifications, 2, 300)
       && isValidStringList(data.degreesAndCerts, 10)
       && isNumRange(data.experienceYears, 0, 70)
       && (!('achievements' in data) || isStr(data.achievements, 0, 1000))
+      && (!('achievementPhotos' in data) || isValidStringList(data.achievementPhotos, 6))
       && (!('verifiedDetails' in data) || isStr(data.verifiedDetails, 0, 800))
       && (!('photoUrl' in data) || isStr(data.photoUrl, 0, 1024))
       && (!('portraitTheme' in data) || isStr(data.portraitTheme, 0, 40))
@@ -121,8 +123,8 @@ service cloud.firestore {
       ]) && data.keys().hasOnly([
         'academicYear', 'overallPassPercentage', 'sciencePassPercentage',
         'commercePassPercentage', 'artsPassPercentage', 'distinctionCount',
-        'topScoreSummary', 'achievementsNote', 'isCurrent', 'isSample',
-        'createdAt', 'updatedAt'
+        'topScoreSummary', 'achievementsNote', 'bannerImageUrl', 'shortDescription',
+        'isCurrent', 'isSample', 'createdAt', 'updatedAt'
       ])
       && isStr(data.academicYear, 4, 20)
       && isNumRange(data.overallPassPercentage, 0, 100)
@@ -132,6 +134,8 @@ service cloud.firestore {
       && isNumRange(data.distinctionCount, 0, 5000)
       && isStr(data.topScoreSummary, 4, 300)
       && isStr(data.achievementsNote, 4, 600)
+      && (!('bannerImageUrl' in data) || isStr(data.bannerImageUrl, 0, 1024))
+      && (!('shortDescription' in data) || isStr(data.shortDescription, 0, 600))
       && data.isCurrent is bool
       && data.isSample is bool
       && data.createdAt is timestamp
@@ -171,7 +175,7 @@ service cloud.firestore {
         'year', 'verifiedDetails', 'isSample', 'createdAt', 'updatedAt'
       ]) && data.keys().hasOnly([
         'category', 'playerName', 'competitionName', 'level', 'rank',
-        'year', 'playerPhotoUrl', 'awardPhotoUrl', 'verifiedDetails',
+        'year', 'course', 'playerPhotoUrl', 'awardPhotoUrl', 'verifiedDetails',
         'isSample', 'createdAt', 'updatedAt'
       ])
       && isStr(data.category, 2, 60)
@@ -180,9 +184,30 @@ service cloud.firestore {
       && data.level in ['District', 'State', 'National', 'Inter-Collegiate']
       && isStr(data.rank, 1, 60)
       && isStr(data.year, 4, 12)
+      && (!('course' in data) || isStr(data.course, 0, 80))
       && (!('playerPhotoUrl' in data) || isStr(data.playerPhotoUrl, 0, 1024))
       && (!('awardPhotoUrl' in data) || isStr(data.awardPhotoUrl, 0, 1024))
       && isStr(data.verifiedDetails, 4, 500)
+      && data.isSample is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidVideo(data) {
+      return data.keys().hasAll([
+        'title', 'eventName', 'videoUrl', 'year', 'displayOrder',
+        'isSample', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'title', 'eventName', 'videoUrl', 'thumbnailUrl', 'description',
+        'year', 'displayOrder', 'isSample', 'createdAt', 'updatedAt'
+      ])
+      && isStr(data.title, 2, 140)
+      && isStr(data.eventName, 2, 100)
+      && isStr(data.videoUrl, 5, 1024)
+      && (!('thumbnailUrl' in data) || isStr(data.thumbnailUrl, 0, 1024))
+      && (!('description' in data) || isStr(data.description, 0, 600))
+      && isStr(data.year, 4, 20)
+      && isNumRange(data.displayOrder, 0, 1000)
       && data.isSample is bool
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
@@ -255,7 +280,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'shortName', 'tagline', 'establishedYear', 'about',
-          'address', 'email', 'phone', 'heroImageUrl', 'websiteUrl',
+          'address', 'email', 'phone', 'heroImageUrl', 'heroImages', 'websiteUrl',
           'instagramUrl', 'linkedinUrl', 'youtubeUrl',
           'cloudinaryCloudName', 'cloudinaryUploadPreset',
           'isSamplePreview', 'updatedAt'
@@ -275,7 +300,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'fullName', 'subject', 'department', 'teachingLevel', 'shortIntro',
           'qualifications', 'degreesAndCerts', 'experienceYears', 'achievements',
-          'verifiedDetails', 'photoUrl', 'portraitTheme', 'displayOrder',
+          'achievementPhotos', 'verifiedDetails', 'photoUrl', 'portraitTheme', 'displayOrder',
           'isSample', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(facultyId);
@@ -293,7 +318,8 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'academicYear', 'overallPassPercentage', 'sciencePassPercentage',
           'commercePassPercentage', 'artsPassPercentage', 'distinctionCount',
-          'topScoreSummary', 'achievementsNote', 'isCurrent', 'isSample', 'updatedAt'
+          'topScoreSummary', 'achievementsNote', 'bannerImageUrl', 'shortDescription',
+          'isCurrent', 'isSample', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(resultId);
     }
@@ -336,10 +362,26 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'category', 'playerName', 'competitionName', 'level', 'rank',
-          'year', 'playerPhotoUrl', 'awardPhotoUrl', 'verifiedDetails',
+          'year', 'course', 'playerPhotoUrl', 'awardPhotoUrl', 'verifiedDetails',
           'isSample', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(sportId);
+    }
+
+    match /videos/{videoId} {
+      allow get: if isValidId(videoId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(videoId) && isValidVideo(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(videoId) && isValidVideo(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'eventName', 'videoUrl', 'thumbnailUrl', 'description',
+          'year', 'displayOrder', 'isSample', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(videoId);
     }
 
     match /students/{studentId} {
@@ -375,7 +417,7 @@ service cloud.firestore {
 
     match /admins/{uid} {
       allow get: if isValidId(uid) && isVerifiedUser() && (request.auth.uid == uid || isBootstrappedAdmin());
-      allow list: if isBootstrappedAdmin() && resource.data.email is string;
+      allow list: if isBootstrappedAdmin();
       allow create: if isBootstrappedAdmin() && isValidId(uid) && isValidAdminUser(incoming())
         && incoming().createdAt == request.time;
       allow update: if isBootstrappedAdmin() && isValidId(uid) && isValidAdminUser(incoming())

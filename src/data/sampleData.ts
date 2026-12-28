@@ -2,6 +2,7 @@ import type {
   AcademicResult,
   CollegeEvent,
   CollegeInfo,
+  CollegeVideo,
   EventCategory,
   FacultyMember,
   PortalData,
@@ -11,7 +12,7 @@ import type {
 } from '../types/portal';
 
 export const ASSET_IMAGES = {
-  campusHero: '/src/assets/images/hero_college_campus_1797597001412.jpg',
+  campusHero: '/src/assets/images/ghs_campus_hero_1798451409808.jpg',
   facultyDean: '/src/assets/images/faculty_senior_dean_1797597001695.jpg',
   facultyScience: '/src/assets/images/faculty_science_chair_1797597003134.jpg',
   facultyCommerce: '/src/assets/images/faculty_commerce_prof_1797613177353.jpg',
@@ -27,18 +28,26 @@ export const ASSET_IMAGES = {
 
 export const SAMPLE_COLLEGE_INFO: CollegeInfo = {
   id: 'main',
-  name: "St. Austin's College",
-  shortName: "St. Austin's Portal",
+  name: 'G H S High School',
+  shortName: 'G H S High School',
   tagline:
-    'A living digital archive dedicated by the Graduating Class of 2026 to preserve our mentors, milestones, and shared legacy.',
+    'A living digital archive dedicated to celebrating the students, mentors, achievements, and shared legacy of G H S High School, Ranjol Kheni, Bidar.',
   establishedYear: 1971,
   about:
-    "Founded as an institution of scholarly rigor and civic character, St. Austin's College (Sample Preview) bridges foundational Primary and Secondary instruction with distinguished Senior Science, Commerce, and Arts faculties. This portal is gifted by the graduating cohort for generations to come.",
-  address: '14 Heritage Colonnade, Knowledge Park Avenue, Academic District 400001',
-  email: 'archives@staustins-sample.edu',
-  phone: '+91 (022) 2480-1971',
+    'G H S High School, Ranjol Kheni, Tq & Dist. Bidar is committed to disciplined scholarship, character building, athletics, and community pride. This digital portal preserves our faculty directory, events, sports honors, results, videos, and school milestones.',
+  address: 'Ranjol Kheni, Tq & Dist. Bidar, Karnataka',
+  email: 'manjunathanr123456@gmail.com',
+  phone: '+91 97413 10692',
   heroImageUrl: ASSET_IMAGES.campusHero,
-  websiteUrl: 'https://staustins-sample.edu',
+  heroImages: [
+    ASSET_IMAGES.campusHero,
+    ASSET_IMAGES.eventConvocation,
+    ASSET_IMAGES.sportsTrophy,
+    ASSET_IMAGES.studentGraduate,
+    ASSET_IMAGES.facultyScience,
+    ASSET_IMAGES.facultyDean,
+  ],
+  websiteUrl: 'https://ghshighschool-ranjolkheni.edu',
   instagramUrl: 'https://instagram.com',
   linkedinUrl: 'https://linkedin.com',
   youtubeUrl: 'https://youtube.com',
@@ -53,9 +62,9 @@ export const SAMPLE_FACULTY: FacultyMember[] = [
     fullName: 'Dr. Arvind Deshmukh',
     subject: 'Postcolonial & World Literature',
     department: 'Humanities & English',
-    teachingLevel: 'Arts',
+    teachingLevel: 'High School',
     shortIntro:
-      'Dean of Humanities guiding critical reading seminars, student journalism, and inter-collegiate literary symposia for over two decades.',
+      'Dean of Humanities guiding critical reading seminars, student journalism, and inter-school literary symposia for over two decades.',
     qualifications: 'Ph.D. in English Literature, M.A. (Hons), B.Ed.',
     degreesAndCerts: [
       'Ph.D. in Comparative Literature',
@@ -65,6 +74,11 @@ export const SAMPLE_FACULTY: FacultyMember[] = [
     experienceYears: 24,
     achievements:
       'Authored 14 peer-reviewed monographs on modernist prose; mentored 18 State Debate Championship finalists.',
+    achievementPhotos: [
+      ASSET_IMAGES.eventConvocation,
+      ASSET_IMAGES.campusHero,
+      ASSET_IMAGES.sportsTrophy,
+    ],
     verifiedDetails:
       'Sample preview profile · Faculty Chair since 2011 · Office hours: Mon–Fri 11:00–13:00.',
     photoUrl: ASSET_IMAGES.facultyDean,
@@ -75,11 +89,11 @@ export const SAMPLE_FACULTY: FacultyMember[] = [
   {
     id: 'fac_02',
     fullName: 'Dr. Eleanor Vance',
-    subject: 'Astrophysics & Quantum Mechanics',
-    department: 'Department of Physics',
-    teachingLevel: 'Science',
+    subject: 'Physics & General Science',
+    department: 'Department of Science',
+    teachingLevel: 'High School',
     shortIntro:
-      'Chairperson of Physical Sciences leading the college observatory club, experimental optics lab, and Olympiad preparation.',
+      'Chairperson of Physical Sciences leading the school science club, experimental optics lab, and Olympiad preparation.',
     qualifications: 'Ph.D. in Theoretical Physics, M.Sc. Physics',
     degreesAndCerts: [
       'Ph.D. Theoretical Astrophysics',
@@ -89,6 +103,10 @@ export const SAMPLE_FACULTY: FacultyMember[] = [
     experienceYears: 17,
     achievements:
       'Guided 32 senior students to National Science Olympiad merit rankings and established the campus photonics bench.',
+    achievementPhotos: [
+      ASSET_IMAGES.sportsTrophy,
+      ASSET_IMAGES.eventConvocation,
+    ],
     verifiedDetails:
       'Sample preview profile · Head of Physical Sciences · Laboratory Block B.',
     photoUrl: ASSET_IMAGES.facultyScience,
@@ -97,37 +115,82 @@ export const SAMPLE_FACULTY: FacultyMember[] = [
     isSample: true,
   },
   {
+    id: 'fac_hr_01',
+    fullName: 'Mrs. Kavita Rao',
+    subject: 'Human Resources & Administration',
+    department: 'HR & Staff Office',
+    teachingLevel: 'HR',
+    shortIntro:
+      'Oversees faculty onboarding, staff welfare, attendance coordination, and transparent institutional administration.',
+    qualifications: 'M.B.A. (HR Management), B.Com.',
+    degreesAndCerts: [
+      'M.B.A. Human Resource Management',
+      'Certified School Administration Officer',
+    ],
+    experienceYears: 12,
+    achievements:
+      'Digitized school staff records and streamlined parent-office coordination across academic terms.',
+    verifiedDetails:
+      'Sample preview profile · HR & Office Administration · Mon–Sat 09:30–16:00.',
+    photoUrl: ASSET_IMAGES.facultyChem,
+    portraitTheme: 'mist-cobalt',
+    displayOrder: 3,
+    isSample: true,
+  },
+  {
+    id: 'fac_peon_01',
+    fullName: 'Mr. Ramesh Naik',
+    subject: 'Campus Operations & Support',
+    department: 'Administrative Support Staff',
+    teachingLevel: 'Peon',
+    shortIntro:
+      'Ensures smooth daily office assistance, examination hall readiness, mail handling, and welcoming campus hospitality.',
+    qualifications: 'S.S.L.C., Institutional Service Commendation',
+    degreesAndCerts: [
+      '15+ Years Dedicated School Service',
+      'Campus Safety & Operations Training',
+    ],
+    experienceYears: 15,
+    achievements:
+      'Honored for punctuality, reliability, and unwavering support during annual board exams and school events.',
+    verifiedDetails:
+      'Sample preview profile · Senior Peon & Campus Support.',
+    photoUrl: ASSET_IMAGES.facultyMath,
+    portraitTheme: 'silver-navy',
+    displayOrder: 4,
+    isSample: true,
+  },
+  {
     id: 'fac_03',
     fullName: 'Prof. Raghavendra Kulkarni',
-    subject: 'Financial Accounting & Corporate Law',
-    department: 'School of Commerce',
-    teachingLevel: 'Commerce',
+    subject: 'Mathematics & Statistics',
+    department: 'High School Mathematics',
+    teachingLevel: 'High School',
     shortIntro:
-      'Connects classical balance-sheet rigor with modern ethical finance, taxation workshops, and student entrepreneurship cells.',
-    qualifications: 'M.Com., Chartered Accountant (Fellow), B.Ed.',
+      'Connects foundational mathematical rigor with real-world problem solving and SSLC board examination mentoring.',
+    qualifications: 'M.Sc. Mathematics, B.Ed.',
     degreesAndCerts: [
-      'Fellow Chartered Accountant (FCA)',
-      'Master of Commerce (Distinction)',
-      'Certified Financial Literacy Educator',
+      'Master of Science (Distinction)',
+      'Certified High School Educator',
     ],
     experienceYears: 19,
     achievements:
-      'Achieved 99%+ Commerce cohort pass rate across six consecutive academic years; faculty advisor to the Young Economists Guild.',
+      'Achieved 99%+ pass rate across six consecutive academic years in High School mathematics.',
     verifiedDetails:
-      'Sample preview profile · Senior Commerce Faculty · Academic Wing East.',
+      'Sample preview profile · Senior Mathematics Faculty · Academic Wing East.',
     photoUrl: ASSET_IMAGES.facultyCommerce,
     portraitTheme: 'silver-navy',
-    displayOrder: 3,
+    displayOrder: 5,
     isSample: true,
   },
   {
     id: 'fac_04',
     fullName: 'Ms. Nandini Iyer',
-    subject: 'Organic Chemistry & Biochemistry',
-    department: 'Chemical Sciences',
-    teachingLevel: 'Science',
+    subject: 'Chemistry & Biology',
+    department: 'High School Science',
+    teachingLevel: 'High School',
     shortIntro:
-      'Transforms complex reaction mechanisms into tactile laboratory discoveries with green-chemistry micro-scale experiments.',
+      'Transforms complex lab experiments into engaging discoveries with practical, student-friendly science lessons.',
     qualifications: 'M.Sc. Organic Chemistry, B.Ed., NET Qualified',
     degreesAndCerts: [
       'M.Sc. Organic Chemistry',
@@ -141,7 +204,7 @@ export const SAMPLE_FACULTY: FacultyMember[] = [
       'Sample preview profile · Science Wing Lab Coordinator · Verified faculty record.',
     photoUrl: ASSET_IMAGES.facultyChem,
     portraitTheme: 'mist-cobalt',
-    displayOrder: 4,
+    displayOrder: 6,
     isSample: true,
   },
   {
@@ -151,7 +214,7 @@ export const SAMPLE_FACULTY: FacultyMember[] = [
     department: 'Mathematics & Computing',
     teachingLevel: 'High School',
     shortIntro:
-      'Known for crystal-clear geometric intuition and cultivating fearless problem-solving across calculus and linear algebra.',
+      'Known for crystal-clear geometric intuition and cultivating fearless problem-solving across algebra and geometry.',
     qualifications: 'M.Sc. Mathematics, B.Ed.',
     degreesAndCerts: [
       'M.Sc. Pure Mathematics',
@@ -165,31 +228,30 @@ export const SAMPLE_FACULTY: FacultyMember[] = [
       'Sample preview profile · High School Mathematics Lead.',
     photoUrl: ASSET_IMAGES.facultyMath,
     portraitTheme: 'pearl-indigo',
-    displayOrder: 5,
+    displayOrder: 7,
     isSample: true,
   },
   {
     id: 'fac_06',
     fullName: 'Mrs. Priya Malhotra',
-    subject: 'Environmental Studies & Foundational Literacy',
-    department: 'Primary & Foundation Wing',
-    teachingLevel: 'Primary',
+    subject: 'English & Social Studies',
+    department: 'High School Humanities',
+    teachingLevel: 'High School',
     shortIntro:
-      'Nurtures early curiosity through storytelling, campus botanical walks, and foundational numeracy workshops.',
-    qualifications: 'M.A. Child Psychology, D.El.Ed., B.Ed.',
+      'Nurtures strong communication, essay writing, and civic awareness across senior High School classrooms.',
+    qualifications: 'M.A. English, B.Ed.',
     degreesAndCerts: [
-      'M.A. Educational Psychology',
-      'Montessori & Foundational Pedagogy Diploma',
-      'B.Ed. Elementary Education',
+      'M.A. English Literature',
+      'B.Ed. Secondary Education',
     ],
     experienceYears: 15,
     achievements:
-      'Designed the campus Outdoor Reading Pavilion curriculum adopted across all Primary grades.',
+      'Designed the school Reading Pavilion program encouraging daily reading habits.',
     verifiedDetails:
-      'Sample preview profile · Primary Wing Coordinator.',
+      'Sample preview profile · High School Coordinator.',
     photoUrl: ASSET_IMAGES.facultyScience,
     portraitTheme: 'warm-slate',
-    displayOrder: 6,
+    displayOrder: 8,
     isSample: true,
   },
   {
@@ -231,7 +293,7 @@ export const SAMPLE_FACULTY: FacultyMember[] = [
     ],
     experienceYears: 18,
     achievements:
-      'Established the St. Austin’s Oral History Archive preserving alumni testimonials since 1971.',
+      'Established the G H S High School Oral History Archive preserving alumni testimonials since 1971.',
     verifiedDetails: 'Sample preview profile · Arts & Civics Lead.',
     photoUrl: ASSET_IMAGES.facultyChem,
     portraitTheme: 'cloud-lapis',
@@ -343,6 +405,9 @@ export const SAMPLE_ACADEMIC_RESULTS: AcademicResult[] = [
     topScoreSummary: '98.2% Highest Aggregate (Science)',
     achievementsNote:
       '134 Distinction scholars across senior board examinations with zero drop in Science practical honors.',
+    bannerImageUrl: ASSET_IMAGES.campusHero,
+    shortDescription:
+      '96.4% overall pass rate with 134 distinction scholars leading Science, Commerce, and Arts.',
     isCurrent: false,
     isSample: true,
   },
@@ -357,6 +422,9 @@ export const SAMPLE_ACADEMIC_RESULTS: AcademicResult[] = [
     topScoreSummary: '98.6% Highest Aggregate (Commerce)',
     achievementsNote:
       '149 Distinctions and 14 regional merit certificates across Physics, Accountancy, and Literature.',
+    bannerImageUrl: ASSET_IMAGES.sportsTrophy,
+    shortDescription:
+      '97.2% overall pass rate featuring 149 distinctions and 14 regional subject merit honors.',
     isCurrent: false,
     isSample: true,
   },
@@ -371,6 +439,9 @@ export const SAMPLE_ACADEMIC_RESULTS: AcademicResult[] = [
     topScoreSummary: '99.0% Highest Aggregate (Science)',
     achievementsNote:
       'Highest five-year Commerce pass ratio alongside 164 distinction honors across all three streams.',
+    bannerImageUrl: ASSET_IMAGES.studentGraduate,
+    shortDescription:
+      '98.1% overall pass rate with our highest Commerce ratio and 164 distinction achievers.',
     isCurrent: false,
     isSample: true,
   },
@@ -385,6 +456,9 @@ export const SAMPLE_ACADEMIC_RESULTS: AcademicResult[] = [
     topScoreSummary: '99.4% Highest Aggregate · 186 Distinctions',
     achievementsNote:
       'Record institutional performance in the 2025–2026 cohort: 99.4% Science pass rate, 98.6% Commerce, 98.2% Arts, and 27 State Merit Scholarship recipients.',
+    bannerImageUrl: ASSET_IMAGES.eventConvocation,
+    shortDescription:
+      'Record 98.8% pass rate with 186 distinctions and 27 State Merit Scholarship winners.',
     isCurrent: true,
     isSample: true,
   },
@@ -462,6 +536,7 @@ export const SAMPLE_SPORTS: SportsAchievement[] = [
     level: 'State',
     rank: '1st Place · Gold Medal (400m)',
     year: '2026',
+    course: 'II PUC Science',
     playerPhotoUrl: ASSET_IMAGES.studentBoyOne,
     awardPhotoUrl: ASSET_IMAGES.sportsTrophy,
     verifiedDetails:
@@ -476,6 +551,7 @@ export const SAMPLE_SPORTS: SportsAchievement[] = [
     level: 'State',
     rank: '2nd Place · Silver Medal',
     year: '2025',
+    course: 'II PUC Commerce',
     playerPhotoUrl: ASSET_IMAGES.studentBoyTwo,
     awardPhotoUrl: ASSET_IMAGES.sportsTrophy,
     verifiedDetails:
@@ -485,11 +561,12 @@ export const SAMPLE_SPORTS: SportsAchievement[] = [
   {
     id: 'spt_03',
     category: 'Cricket',
-    playerName: "St. Austin's Senior XI",
+    playerName: 'G H S Senior XI',
     competitionName: 'Inter-Collegiate Heritage Shield',
     level: 'Inter-Collegiate',
     rank: '3rd Place · Bronze Shield',
     year: '2025',
+    course: 'Senior Varsity Squad',
     playerPhotoUrl: ASSET_IMAGES.sportsTrophy,
     awardPhotoUrl: ASSET_IMAGES.sportsTrophy,
     verifiedDetails:
@@ -504,6 +581,7 @@ export const SAMPLE_SPORTS: SportsAchievement[] = [
     level: 'District',
     rank: '4th Place · District Finalist',
     year: '2025',
+    course: 'I PUC Science',
     playerPhotoUrl: ASSET_IMAGES.studentGirlOne,
     awardPhotoUrl: ASSET_IMAGES.sportsTrophy,
     verifiedDetails:
@@ -513,11 +591,12 @@ export const SAMPLE_SPORTS: SportsAchievement[] = [
   {
     id: 'spt_05',
     category: 'Basketball',
-    playerName: "St. Austin's Women's Varsity",
+    playerName: "G H S Women's Varsity",
     competitionName: 'Regional Collegiate Invitational Cup',
     level: 'Inter-Collegiate',
     rank: '5th Place · Regional Semi-Finalist',
     year: '2026',
+    course: 'Degree & PUC Squad',
     playerPhotoUrl: ASSET_IMAGES.studentBoyTwo,
     awardPhotoUrl: ASSET_IMAGES.sportsTrophy,
     verifiedDetails:
@@ -532,10 +611,50 @@ export const SAMPLE_SPORTS: SportsAchievement[] = [
     level: 'District',
     rank: '6th Place · Aquatic Finalist',
     year: '2026',
+    course: 'II PUC Arts',
     playerPhotoUrl: ASSET_IMAGES.studentGirlOne,
     awardPhotoUrl: ASSET_IMAGES.sportsTrophy,
     verifiedDetails:
       'Sample preview record · Clocked personal best in the 200m Freestyle championship final.',
+    isSample: true,
+  },
+];
+
+export const SAMPLE_VIDEOS: CollegeVideo[] = [
+  {
+    id: 'vid_annual_day',
+    title: '55th Annual Day & Convocation Highlights',
+    eventName: 'Annual Day',
+    videoUrl: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+    thumbnailUrl: ASSET_IMAGES.eventConvocation,
+    description:
+      'Full stage highlights from the convocation ceremony, orchestral ensemble, and student awards night.',
+    year: '2026',
+    displayOrder: 1,
+    isSample: true,
+  },
+  {
+    id: 'vid_sports_meet',
+    title: 'Inter-Collegiate Sports Meet Aftermovie',
+    eventName: 'Sports Day',
+    videoUrl: 'https://www.youtube.com/watch?v=LXb3EKWsInQ',
+    thumbnailUrl: ASSET_IMAGES.sportsTrophy,
+    description:
+      'Track finals, relay victories, and championship trophy celebrations across the athletic stadium.',
+    year: '2025',
+    displayOrder: 2,
+    isSample: true,
+  },
+  {
+    id: 'vid_campus_tour',
+    title: 'Heritage Campus Film & Farewell Walk',
+    eventName: 'Campus & Farewell',
+    videoUrl: 'https://www.youtube.com/watch?v=ScMzIvxBSi4',
+    thumbnailUrl: ASSET_IMAGES.campusHero,
+    description:
+      'A cinematic walkthrough of the limestone colonnade, laboratories, library, and Class of 2026 farewell.',
+    year: '2026',
+    displayOrder: 3,
     isSample: true,
   },
 ];
@@ -722,6 +841,7 @@ export function getSamplePortalData(): PortalData {
     events: SAMPLE_EVENTS,
     eventCategories: SAMPLE_EVENT_CATEGORIES,
     sports: SAMPLE_SPORTS,
+    videos: SAMPLE_VIDEOS,
     students: SAMPLE_STUDENTS,
     timeline: SAMPLE_TIMELINE,
     isCloudInitialized: false,

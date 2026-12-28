@@ -17,7 +17,7 @@ export function TimelineSection({ milestones, loading }: TimelineSectionProps) {
   );
 
   return (
-    <section id="timeline" className="py-14 sm:py-20 scroll-mt-16 overflow-x-clip">
+    <section id="timeline" className="py-14 sm:py-20 scroll-mt-16 overflow-x-clip section-offscreen-perf">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
@@ -30,10 +30,10 @@ export function TimelineSection({ milestones, loading }: TimelineSectionProps) {
             Institutional Heritage
           </p>
           <h2 className="font-display section-headline-single font-semibold text-slate-950">
-            College History & Milestones
+            School History &amp; Milestones
           </h2>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            Five decades of founding ideals, campus expansion, academic laurels, and the enduring spirit of our alumni community.
+            Decades of founding ideals, campus growth, academic laurels, and the enduring spirit of our school community.
           </p>
         </motion.div>
 

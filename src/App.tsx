@@ -1,15 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { MotionConfig } from 'framer-motion';
-import { AdminDashboard } from './components/admin/AdminDashboard';
 import { Footer } from './components/layout/Footer';
 import { Navbar } from './components/layout/Navbar';
 import { EventsSection } from './components/sections/EventsSection';
 import { FacultySection } from './components/sections/FacultySection';
 import { HeroSection } from './components/sections/HeroSection';
+import { ResultsSection } from './components/sections/ResultsSection';
 import { SportsSection } from './components/sections/SportsSection';
-import { StudentMemoriesSection } from './components/sections/StudentMemoriesSection';
 import { TimelineSection } from './components/sections/TimelineSection';
+import { VideosSection } from './components/sections/VideosSection';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { getSamplePortalData } from './data/sampleData';
 import { auth } from './firebase';
@@ -20,6 +20,13 @@ import {
   loadPortalData,
 } from './services/portalService';
 import type { PortalData } from './types/portal';
+import { isAdminRouteRequested } from './utils/portalLogic';
+
+const LazyAdminDashboard = lazy(() =>
+  import('./components/admin/AdminDashboard').then((m) => ({
+    default: m.AdminDashboard,
+  }))
+);
 
 export default function App() {
   const [initialCache] = useState<PortalData | null>(() => getCachedPortalData());
@@ -28,7 +35,10 @@ export default function App() {
   );
   // Render ready immediately when cached data exists; keep first-time cold load non-blocking
   const [loading, setLoading] = useState<boolean>(() => !initialCache);
-  const [isAdminView, setIsAdminView] = useState<boolean>(false);
+  const [isAdminView, setIsAdminView] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return isAdminRouteRequested(window.location.hash, window.location.search);
+  });
 
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -66,10 +76,46 @@ export default function App() {
     return unsubscribe;
   }, [refreshData]);
 
+  const exitAdminView = useCallback(() => {
+    setIsAdminView(false);
+    if (typeof window !== 'undefined' && isAdminRouteRequested(window.location.hash, window.location.search)) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      if (isAdminRouteRequested(window.location.hash, window.location.search)) {
+        setIsAdminView(true);
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setIsAdminView((prev) => {
+          const next = !prev;
+          if (!next && isAdminRouteRequested(window.location.hash, window.location.search)) {
+            window.history.replaceState(null, '', window.location.pathname);
+          }
+          window.scrollTo({ top: 0, behavior: 'auto' });
+          return next;
+        });
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
   const handleNavigateSection = useCallback(
     (sectionId: string) => {
       if (isAdminView) {
-        setIsAdminView(false);
+        exitAdminView();
         window.setTimeout(() => {
           document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
         }, 80);
@@ -77,15 +123,16 @@ export default function App() {
         document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
       }
     },
-    [isAdminView]
+    [isAdminView, exitAdminView]
   );
 
   const handleToggleAdminView = () => {
-    setIsAdminView((prev) => {
-      const next = !prev;
+    if (isAdminView) {
+      exitAdminView();
+    } else {
+      setIsAdminView(true);
       window.scrollTo({ top: 0, behavior: 'auto' });
-      return next;
-    });
+    }
   };
 
   return (
@@ -101,14 +148,22 @@ export default function App() {
 
           <main className="flex-1">
             {isAdminView ? (
-              <AdminDashboard
-                user={currentUser}
-                authReady={authReady}
-                adminStatus={adminStatus}
-                portalData={portalData}
-                onRefreshData={refreshData}
-                onExitAdmin={() => setIsAdminView(false)}
-              />
+              <Suspense
+                fallback={
+                  <div className="min-h-[60vh] flex items-center justify-center pt-24 pb-16 px-6 text-sm text-slate-600">
+                    Loading Admin Studio...
+                  </div>
+                }
+              >
+                <LazyAdminDashboard
+                  user={currentUser}
+                  authReady={authReady}
+                  adminStatus={adminStatus}
+                  portalData={portalData}
+                  onRefreshData={refreshData}
+                  onExitAdmin={exitAdminView}
+                />
+              </Suspense>
             ) : (
               <>
                 <HeroSection
@@ -126,8 +181,13 @@ export default function App() {
 
                 <SportsSection sports={portalData.sports} loading={loading} />
 
-                <StudentMemoriesSection
-                  students={portalData.students}
+                <ResultsSection
+                  results={portalData.academicResults}
+                  loading={loading}
+                />
+
+                <VideosSection
+                  videos={portalData.videos}
                   loading={loading}
                 />
 
@@ -143,10 +203,7 @@ export default function App() {
             <Footer
               collegeInfo={portalData.collegeInfo}
               onNavigateSection={handleNavigateSection}
-              onOpenAdmin={() => {
-                setIsAdminView(true);
-                window.scrollTo({ top: 0, behavior: 'auto' });
-              }}
+              onOpenAdmin={handleToggleAdminView}
             />
           )}
         </div>

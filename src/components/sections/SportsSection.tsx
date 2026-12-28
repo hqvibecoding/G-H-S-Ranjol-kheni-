@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Award, Crown, TrendingUp, Trophy } from 'lucide-react';
+import { Award, Crown, Download, TrendingUp, Trophy } from 'lucide-react';
 import type { SportsAchievement } from '../../types/portal';
+import { downloadMediaFile } from '../../utils/downloadMedia';
 import { sortSportsByLeaderboard } from '../../utils/portalLogic';
 import { GlassModal } from '../ui/GlassModal';
 import { LazyImage } from '../ui/LazyImage';
@@ -127,7 +128,7 @@ export function SportsSection({ sports, loading }: SportsSectionProps) {
             {item.category} · {item.year}
           </p>
           <p className="text-[11px] text-slate-500 line-clamp-1 max-w-[140px] sm:max-w-[200px] mt-0.5 mb-3">
-            {item.competitionName}
+            {item.course || item.competitionName}
           </p>
         </button>
 
@@ -147,7 +148,7 @@ export function SportsSection({ sports, loading }: SportsSectionProps) {
   };
 
   return (
-    <section id="sports" className="py-14 sm:py-20 scroll-mt-16 overflow-x-clip">
+    <section id="sports" className="py-14 sm:py-20 scroll-mt-16 overflow-x-clip section-offscreen-perf">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
@@ -158,13 +159,13 @@ export function SportsSection({ sports, loading }: SportsSectionProps) {
         >
           <div className="max-w-2xl space-y-2.5 sm:space-y-3">
             <p className="text-[11px] sm:text-xs font-medium uppercase tracking-widest text-blue-800">
-              Athletics & Competitive Distinctions
+              Athletics &amp; Championship Honors
             </p>
             <h2 className="font-display section-headline-single font-semibold text-slate-950">
-              Championship Leaderboard
+              Sports &amp; Achievements
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              Verified 1st, 2nd, and 3rd podium honors alongside collegiate championship finalists across District, State, and Inter-Collegiate meets.
+              Verified 1st, 2nd, and 3rd podium honors alongside school championship finalists across District, State, and Inter-School meets.
             </p>
           </div>
 
@@ -287,7 +288,8 @@ export function SportsSection({ sports, loading }: SportsSectionProps) {
                                     {item.playerName}
                                   </p>
                                   <p className="text-xs text-slate-500 truncate">
-                                    {item.category} · {item.competitionName}
+                                    {item.category}
+                                    {item.course ? ` · ${item.course}` : ` · ${item.competitionName}`}
                                   </p>
                                 </div>
                               </div>
@@ -324,7 +326,25 @@ export function SportsSection({ sports, loading }: SportsSectionProps) {
           <div className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <p className="text-xs font-medium text-slate-500">Athlete / Squad</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-slate-500">Athlete / Squad</p>
+                  {activeSport.playerPhotoUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadMediaFile(
+                          activeSport.playerPhotoUrl!,
+                          `${activeSport.playerName}_sport`,
+                          'image'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-800 hover:text-blue-950 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" aria-hidden="true" />
+                      Download HD
+                    </button>
+                  )}
+                </div>
                 <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-slate-100 border border-slate-200">
                   <LazyImage
                     src={activeSport.playerPhotoUrl}
@@ -337,7 +357,25 @@ export function SportsSection({ sports, loading }: SportsSectionProps) {
                 </div>
               </div>
               <div className="space-y-1.5">
-                <p className="text-xs font-medium text-slate-500">Award & Ceremony</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-slate-500">Award &amp; Ceremony</p>
+                  {(activeSport.awardPhotoUrl || activeSport.playerPhotoUrl) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadMediaFile(
+                          activeSport.awardPhotoUrl || activeSport.playerPhotoUrl!,
+                          `${activeSport.playerName}_award`,
+                          'image'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-800 hover:text-blue-950 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" aria-hidden="true" />
+                      Download HD
+                    </button>
+                  )}
+                </div>
                 <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-slate-100 border border-slate-200">
                   <LazyImage
                     src={activeSport.awardPhotoUrl || activeSport.playerPhotoUrl}
@@ -354,6 +392,12 @@ export function SportsSection({ sports, loading }: SportsSectionProps) {
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span className="font-medium text-blue-800">{activeSport.category}</span>
+                {activeSport.course && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium text-slate-700">{activeSport.course}</span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>{activeSport.level} Championship</span>
                 <span aria-hidden="true">·</span>

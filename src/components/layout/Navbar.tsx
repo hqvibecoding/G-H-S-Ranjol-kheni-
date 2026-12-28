@@ -10,10 +10,11 @@ interface NavbarProps {
 }
 
 const NAV_ITEMS = [
-  { id: 'faculty', label: 'Faculty' },
+  { id: 'faculty', label: 'Staff' },
   { id: 'events', label: 'Events' },
   { id: 'sports', label: 'Sports' },
-  { id: 'legacy', label: 'Legacy' },
+  { id: 'results', label: 'Results' },
+  { id: 'videos', label: 'Videos' },
 ];
 
 export function Navbar({
@@ -84,7 +85,7 @@ export function Navbar({
           </div>
         )}
 
-        {/* Zone 3: Only show Return button when inside Admin view (Admin opens via 5s hold in footer) */}
+        {/* Zone 3: Only show Return button when inside Admin view (Admin opens on click in footer) */}
         <div className="flex items-center gap-3 shrink-0">
           {isAdminView && (
             <button

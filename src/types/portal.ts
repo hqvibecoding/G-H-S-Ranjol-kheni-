@@ -4,7 +4,12 @@ export type TeachingLevel =
   | 'High School'
   | 'Science'
   | 'Commerce'
-  | 'Arts';
+  | 'Arts'
+  | 'HR'
+  | 'Clerk'
+  | 'Peon';
+
+export type StaffRole = 'HR' | 'High School' | 'Clerk' | 'Peon';
 
 export type SportLevel = 'District' | 'State' | 'National' | 'Inter-Collegiate';
 
@@ -26,6 +31,7 @@ export interface CollegeInfo {
   email: string;
   phone: string;
   heroImageUrl?: string;
+  heroImages?: string[];
   websiteUrl?: string;
   instagramUrl?: string;
   linkedinUrl?: string;
@@ -47,6 +53,7 @@ export interface FacultyMember {
   degreesAndCerts: string[];
   experienceYears: number;
   achievements?: string;
+  achievementPhotos?: string[];
   verifiedDetails?: string;
   photoUrl?: string;
   portraitTheme?: string;
@@ -66,6 +73,8 @@ export interface AcademicResult {
   distinctionCount: number;
   topScoreSummary: string;
   achievementsNote: string;
+  bannerImageUrl?: string;
+  shortDescription?: string;
   isCurrent: boolean;
   isSample: boolean;
   createdAt?: string;
@@ -100,9 +109,24 @@ export interface SportsAchievement {
   level: SportLevel;
   rank: string;
   year: string;
+  course?: string;
   playerPhotoUrl?: string;
   awardPhotoUrl?: string;
   verifiedDetails: string;
+  isSample: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CollegeVideo {
+  id: string;
+  title: string;
+  eventName: string;
+  videoUrl: string;
+  thumbnailUrl?: string;
+  description?: string;
+  year: string;
+  displayOrder: number;
   isSample: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -157,6 +181,7 @@ export interface PortalData {
   events: CollegeEvent[];
   eventCategories: EventCategory[];
   sports: SportsAchievement[];
+  videos: CollegeVideo[];
   students: StudentMemory[];
   timeline: TimelineMilestone[];
   isCloudInitialized: boolean;

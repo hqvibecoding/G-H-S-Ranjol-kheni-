@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   AlertCircle,
@@ -7,10 +7,10 @@ import {
   BookOpen,
   Calendar,
   CheckCircle2,
+  CloudUpload,
   Database,
   Edit3,
-  GraduationCap,
-  Info,
+  Film,
   Lock,
   LogIn,
   LogOut,
@@ -21,76 +21,82 @@ import {
   Shield,
   ShieldCheck,
   Trash2,
-  Type,
-  Users,
-  X,
 } from 'lucide-react';
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
   auth,
   googleProvider,
 } from '../../firebase';
 import {
+  checkFirebaseStorageBucket,
+  checkIsAdminUser,
+  checkServerCloudinaryStatus,
+  cleanupReplacedCloudinaryUrls,
+  clearAllDemoData,
   createEventCategory,
   deleteAcademicResult,
   deleteEvent,
   deleteEventCategory,
   deleteFaculty,
   deleteSport,
-  deleteStudent,
   deleteTimeline,
+  deleteVideo,
+  initializeCloudExcludingRecord,
   initializeDatabaseWithSampleData,
-  listAdmins,
-  removeAdminRole,
   saveCollegeInfo,
   upsertAcademicResult,
-  upsertAdminRole,
   upsertEvent,
   upsertFaculty,
   upsertSport,
-  upsertStudent,
   upsertTimeline,
+  upsertVideo,
+  uploadPortalImage,
+  type DeletableCollection,
 } from '../../services/portalService';
 import type {
-  AcademicResult,
-  AdminUser,
   CollegeEvent,
   CollegeInfo,
   FacultyMember,
   PortalData,
   SportLevel,
   SportsAchievement,
-  StoryQuoteFont,
-  StudentMemory,
   TeachingLevel,
   TimelineCategory,
   TimelineMilestone,
 } from '../../types/portal';
 import {
   DEFAULT_EVENT_CATEGORIES,
-  STORY_FONT_META,
-  STORY_QUOTE_FONTS,
-  TEACHING_LEVELS,
+  SPORT_OPTIONS,
+  STAFF_ROLES,
   TIMELINE_CATEGORIES,
+  countSampleRecords,
+  formatPortalErrorMessage,
+  normalizeStaffRole,
   slugifyId,
-  validateAcademicInput,
+  sortFacultyByRoleOrder,
+  sortTimelineChronological,
   validateCollegeInfoInput,
   validateEventInput,
   validateFacultyInput,
   validateSportInput,
-  validateStudentInput,
   validateTimelineInput,
 } from '../../utils/portalLogic';
 import { GlassModal } from '../ui/GlassModal';
+import { LazyImage } from '../ui/LazyImage';
+import { AdminHeroPreview } from './AdminHeroPreview';
 import { AdminImageField } from './AdminImageField';
+import { AdminMultiImageField } from './AdminMultiImageField';
+import { AdminResultsTab } from './AdminResultsTab';
+import { AdminVideosTab } from './AdminVideosTab';
+import { PortraitCropModal } from './PortraitCropModal';
+import { StorageSetupModal } from './StorageSetupModal';
 
 type AdminTab =
-  | 'overview'
+  | 'hero'
   | 'faculty'
-  | 'academics'
   | 'events'
+  | 'videos'
+  | 'results'
   | 'sports'
-  | 'students'
   | 'timeline'
   | 'settings';
 
@@ -115,12 +121,20 @@ export function AdminDashboard({
   onRefreshData,
   onExitAdmin,
 }: AdminDashboardProps) {
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [activeTab, setActiveTab] = useState<AdminTab>('hero');
+  const [cropState, setCropState] = useState<{
+    src: string;
+    fileName: string;
+    isObjectUrl: boolean;
+  } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [toast, setToast] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+  const [firebaseBucketExists, setFirebaseBucketExists] = useState<boolean | null>(null);
+  const [serverCloudinaryReady, setServerCloudinaryReady] = useState<boolean | null>(null);
+  const [showStorageSetup, setShowStorageSetup] = useState<boolean>(false);
 
   const [confirmState, setConfirmState] = useState<{
     title: string;
@@ -128,14 +142,10 @@ export function AdminDashboard({
     onConfirm: () => Promise<void>;
   } | null>(null);
 
-  // Admins list (for Super Admin)
-  const [admins, setAdmins] = useState<AdminUser[]>([]);
-  const [newAdminForm, setNewAdminForm] = useState<{
-    uid: string;
-    email: string;
-    displayName: string;
-    role: 'super_admin' | 'editor';
-  }>({ uid: '', email: '', displayName: '', role: 'editor' });
+  const facultyFormRef = useRef<HTMLFormElement | null>(null);
+  const eventFormRef = useRef<HTMLFormElement | null>(null);
+  const sportFormRef = useRef<HTMLFormElement | null>(null);
+  const timelineFormRef = useRef<HTMLFormElement | null>(null);
 
   // Faculty Form State
   const [editingFacultyId, setEditingFacultyId] = useState<string | null>(null);
@@ -143,29 +153,16 @@ export function AdminDashboard({
     fullName: '',
     subject: '',
     department: '',
-    teachingLevel: 'Science' as TeachingLevel,
+    teachingLevel: 'High School' as TeachingLevel,
     shortIntro: '',
     qualifications: '',
     degreesText: '',
     experienceYears: 5,
     achievements: '',
+    achievementPhotos: [] as string[],
     verifiedDetails: '',
     photoUrl: '',
     displayOrder: 1,
-  });
-
-  // Academic Result Form State
-  const [editingAcademicId, setEditingAcademicId] = useState<string | null>(null);
-  const [academicForm, setAcademicForm] = useState({
-    academicYear: '2026-2027',
-    overallPassPercentage: 98.5,
-    sciencePassPercentage: 99.0,
-    commercePassPercentage: 98.2,
-    artsPassPercentage: 97.8,
-    distinctionCount: 175,
-    topScoreSummary: '',
-    achievementsNote: '',
-    isCurrent: true,
   });
 
   // Event Form State
@@ -188,23 +185,12 @@ export function AdminDashboard({
     playerName: '',
     competitionName: '',
     level: 'State' as SportLevel,
-    rank: '',
+    rank: '1st Place · Gold Medal',
     year: '2026',
+    course: '',
     playerPhotoUrl: '',
     awardPhotoUrl: '',
     verifiedDetails: '',
-  });
-
-  // Student Form State
-  const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
-  const [studentForm, setStudentForm] = useState({
-    fullName: '',
-    batchYear: '2026',
-    stream: 'Science',
-    motivationalMessage: '',
-    quoteFontStyle: 'auto' as StoryQuoteFont,
-    photoUrl: '',
-    consentConfirmed: false,
   });
 
   // Timeline Form State
@@ -219,35 +205,89 @@ export function AdminDashboard({
 
   // College Info Form State
   const [collegeForm, setCollegeForm] = useState<CollegeInfo>(portalData.collegeInfo);
+  const collegeFormRef = useRef<CollegeInfo>(portalData.collegeInfo);
+  const heroSaveSeqRef = useRef<number>(0);
 
   useEffect(() => {
-    setCollegeForm(portalData.collegeInfo);
+    collegeFormRef.current = collegeForm;
+  }, [collegeForm]);
+
+  useEffect(() => {
+    // Only sync remote collegeInfo when no hero save is actively in flight
+    if (heroSaveSeqRef.current === 0) {
+      setCollegeForm(portalData.collegeInfo);
+      collegeFormRef.current = portalData.collegeInfo;
+    }
   }, [portalData.collegeInfo]);
 
   useEffect(() => {
-    if (adminStatus.isBootstrapped) {
-      listAdmins()
-        .then(setAdmins)
-        .catch(() => {
-          /* ignore */
-        });
-    }
-  }, [adminStatus.isBootstrapped]);
+    let active = true;
+    checkServerCloudinaryStatus()
+      .then((ready) => {
+        if (!active) return;
+        setServerCloudinaryReady(ready);
+        if (!ready) {
+          return checkFirebaseStorageBucket().then((exists) => {
+            if (active) setFirebaseBucketExists(exists);
+          });
+        }
+        return undefined;
+      })
+      .catch(() => {
+        /* ignore probe errors */
+      });
+    return () => {
+      active = false;
+    };
+  }, [adminStatus.isAdmin]);
+
+  const hasCloudinary = Boolean(
+    collegeForm.cloudinaryCloudName?.trim() && collegeForm.cloudinaryUploadPreset?.trim()
+  );
+
+  const needsStorageSetup = (msg: string) => {
+    const lower = msg.toLowerCase();
+    return (
+      lower.includes('not enabled yet') ||
+      lower.includes('timed out') ||
+      lower.includes('upload setup') ||
+      lower.includes('secrets') ||
+      lower.includes('storage/bucket-not-found')
+    );
+  };
 
   const showToast = (type: 'success' | 'error', message: string) => {
     setToast({ type, message });
     window.setTimeout(() => {
       setToast((prev) => (prev?.message === message ? null : prev));
-    }, 4500);
+    }, type === 'error' ? 6500 : 4500);
+  };
+
+  const showError = (err: unknown, fallback = 'Action failed.') => {
+    const raw = err instanceof Error ? err.message : err ?? fallback;
+    const formatted = formatPortalErrorMessage(raw);
+    showToast('error', formatted);
+    if (needsStorageSetup(formatted)) {
+      setShowStorageSetup(true);
+    }
   };
 
   const handleGoogleSignIn = async () => {
     try {
       setBusyAction('signin');
       await signInWithPopup(auth, googleProvider);
-      await onRefreshData(true, true);
+      const status = await checkIsAdminUser();
+      await onRefreshData(status.isAdmin, true);
+      if (status.isAdmin) {
+        showToast('success', 'Signed in securely as School Admin.');
+      } else {
+        showToast(
+          'error',
+          'This Google account does not have administrator access. Please switch to the authorized school Google Admin account.'
+        );
+      }
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Sign-in failed.');
+      showError(err, 'Sign-in failed.');
     } finally {
       setBusyAction(null);
     }
@@ -259,7 +299,30 @@ export function AdminDashboard({
     showToast('success', 'Signed out from administrator session.');
   };
 
-  const handleLockAndExit = () => {
+  const closeCropModal = () => {
+    setCropState((prev) => {
+      if (prev?.isObjectUrl) {
+        URL.revokeObjectURL(prev.src);
+      }
+      return null;
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (cropState?.isObjectUrl) {
+        URL.revokeObjectURL(cropState.src);
+      }
+    };
+  }, [cropState]);
+
+  const handleLockAndExit = async () => {
+    try {
+      await signOut(auth);
+      await onRefreshData(false, true);
+    } catch {
+      /* ignore signout issues */
+    }
     onExitAdmin();
   };
 
@@ -268,102 +331,134 @@ export function AdminDashboard({
       setBusyAction('init');
       await initializeDatabaseWithSampleData();
       await onRefreshData(true, true);
-      showToast('success', 'Cloud Firestore initialized with editable sample records.');
+      showToast('success', 'Cloud Firestore synced! Every record can now be edited or deleted.');
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Failed to initialize database.');
+      showError(err, 'Failed to sync database.');
     } finally {
       setBusyAction(null);
     }
   };
 
-  // Unauthenticated or Unauthorized Gate
-  if (!authReady) {
-    return (
-      <div className="min-h-screen pt-24 pb-16 px-4 flex items-center justify-center">
-        <div className="glass-surface-strong rounded-3xl p-8 max-w-md w-full text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl mx-auto skeleton-shimmer" />
-          <div className="h-6 w-48 mx-auto rounded skeleton-shimmer" />
-          <div className="h-4 w-64 mx-auto rounded skeleton-shimmer" />
-        </div>
-      </div>
-    );
-  }
+  const deleteWithDemoHandling = async (
+    collectionName: DeletableCollection,
+    id: string,
+    cloudDelete: () => Promise<void>,
+    successMessage: string
+  ) => {
+    if (!adminStatus.isAdmin) {
+      throw new Error(
+        'Please sign in with the authorized school Google Admin account to delete items permanently.'
+      );
+    }
+    if (!portalData.isCloudInitialized) {
+      await initializeCloudExcludingRecord(portalData, collectionName, id);
+    } else {
+      await cloudDelete();
+    }
+    await onRefreshData(true, true);
+    showToast('success', successMessage);
+  };
 
-  if (!user) {
+  const handleClearAllDemoData = () => {
+    if (!adminStatus.isAdmin) {
+      showToast(
+        'error',
+        'Please sign in with the authorized school Google Admin account first.'
+      );
+      return;
+    }
+    setConfirmState({
+      title: 'Are you sure?',
+      message:
+        'Are you sure you want to permanently remove all sample/demo items from Database & Cloud? Your real school info stays intact.',
+      onConfirm: async () => {
+        setBusyAction('clearDemo');
+        try {
+          const removed = await clearAllDemoData(collegeForm);
+          await onRefreshData(true, true);
+          showToast(
+            'success',
+            removed > 0
+              ? `Removed ${removed} demo items from Database & Cloud.`
+              : 'All demo data cleared. Database is clean.'
+          );
+        } finally {
+          setBusyAction(null);
+        }
+      },
+    });
+  };
+
+  // Strict server/Firestore-enforced Google Admin gate (zero hardcoded client passcodes)
+  if (!adminStatus.isAdmin) {
     return (
-      <div className="min-h-screen pt-24 pb-16 px-4 flex items-center justify-center">
-        <div className="glass-surface-strong rounded-3xl p-8 sm:p-10 max-w-lg w-full text-center space-y-6">
+      <div className="min-h-screen pt-24 pb-16 px-4 flex items-center justify-center" data-testid="admin-auth-gate">
+        <div className="glass-surface-strong rounded-3xl p-8 sm:p-10 max-w-md w-full text-center space-y-6">
           <div className="w-14 h-14 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-800 mx-auto">
             <Shield className="w-7 h-7" aria-hidden="true" />
           </div>
           <div className="space-y-2">
             <p className="text-xs font-medium uppercase tracking-widest text-blue-800">
-              Restricted Institutional Access
+              Restricted School Portal
             </p>
             <h1 className="font-display text-3xl font-semibold text-slate-950">
               Administrator Sign-In
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Public visitors can explore all published college pages, but editing faculty profiles, results, galleries, or student batch memories requires verified administrator authentication.
+              {user
+                ? `Signed in as ${user.email}, which does not have administrator permission. Please sign in with the authorized school Google Admin account.`
+                : 'Sign in with your verified school Google Admin account to manage photos, teachers, events, results, videos, and history.'}
             </p>
           </div>
-          <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+
+          {toast && (
+            <p
+              role="alert"
+              className={`text-xs font-medium rounded-xl px-3.5 py-2.5 text-center border ${
+                toast.type === 'error'
+                  ? 'text-red-700 bg-red-50 border-red-200'
+                  : 'text-emerald-800 bg-emerald-50 border-emerald-200'
+              }`}
+            >
+              {toast.message}
+            </p>
+          )}
+
+          <div className="space-y-3 pt-1">
             <button
               type="button"
               onClick={handleGoogleSignIn}
-              disabled={busyAction === 'signin'}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900 transition-colors disabled:opacity-60"
+              disabled={!authReady || busyAction === 'signin'}
+              data-testid="connect-google-admin-btn"
+              className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900 transition-colors disabled:opacity-60 cursor-pointer"
             >
               <LogIn className="w-4 h-4" aria-hidden="true" />
-              {busyAction === 'signin' ? 'Signing in...' : 'Sign in with Google'}
+              {!authReady
+                ? 'Checking session...'
+                : busyAction === 'signin'
+                ? 'Connecting...'
+                : user
+                ? 'Switch Google Account'
+                : 'Sign in with Google Admin'}
             </button>
-            <button
-              type="button"
-              onClick={onExitAdmin}
-              className="inline-flex items-center justify-center px-5 py-3 rounded-xl glass-surface text-slate-700 text-sm font-medium hover:bg-white transition-colors"
-            >
-              Return to Portal
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
-  if (!adminStatus.isAdmin) {
-    return (
-      <div className="min-h-screen pt-24 pb-16 px-4 flex items-center justify-center">
-        <div className="glass-surface-strong rounded-3xl p-8 sm:p-10 max-w-lg w-full text-center space-y-5">
-          <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-800 mx-auto">
-            <AlertCircle className="w-7 h-7" aria-hidden="true" />
-          </div>
-          <div className="space-y-2">
-            <h1 className="font-display text-3xl font-semibold text-slate-950">
-              Administrator Role Required
-            </h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              Signed in as <span className="font-medium text-slate-900">{user.email}</span> (UID:{' '}
-              <span className="font-mono-tabular text-xs">{user.uid}</span>). This account does not have editor or administrator permissions for the college portal.
-            </p>
-            <p className="text-xs text-slate-500">
-              Contact the portal super administrator ({BOOTSTRAPPED_ADMIN_EMAIL}) to authorize your UID.
-            </p>
-          </div>
-          <div className="flex flex-wrap justify-center gap-3 pt-2">
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition-colors"
-            >
-              <LogOut className="w-4 h-4" aria-hidden="true" />
-              Sign Out
-            </button>
+            {user && (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                Sign Out
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onExitAdmin}
-              className="px-5 py-2.5 rounded-xl glass-surface text-slate-700 text-sm font-medium hover:bg-white transition-colors"
+              className="block w-full pt-1 text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors"
             >
-              Return to Portal
+              Return to Public School Portal
             </button>
           </div>
         </div>
@@ -382,23 +477,42 @@ export function AdminDashboard({
   // Handlers
   const submitFaculty = async (e: React.FormEvent) => {
     e.preventDefault();
+    const role = normalizeStaffRole(facultyForm.teachingLevel);
+    const defaultRoleLabel =
+      role === 'High School'
+        ? 'High School Teacher'
+        : role === 'HR'
+        ? 'Head / HR'
+        : role === 'Clerk'
+        ? 'Office Clerk'
+        : 'Support Staff (Peon)';
+    const defaultQualifications = facultyForm.qualifications.trim() || defaultRoleLabel;
     const degrees = facultyForm.degreesText
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, 10);
 
+    const existing = editingFacultyId
+      ? portalData.faculty.find((f) => f.id === editingFacultyId) ?? null
+      : null;
+
     const payload: FacultyMember = {
       id: editingFacultyId ?? slugifyId('fac', facultyForm.fullName),
       fullName: facultyForm.fullName.trim(),
-      subject: facultyForm.subject.trim(),
-      department: facultyForm.department.trim(),
-      teachingLevel: facultyForm.teachingLevel,
+      subject: facultyForm.subject.trim() || defaultRoleLabel,
+      department:
+        facultyForm.department.trim() ||
+        (role === 'High School' ? 'High School' : 'School Office'),
+      teachingLevel: role,
       shortIntro: facultyForm.shortIntro.trim(),
-      qualifications: facultyForm.qualifications.trim(),
-      degreesAndCerts: degrees.length > 0 ? degrees : [facultyForm.qualifications.trim()],
-      experienceYears: Number(facultyForm.experienceYears),
+      qualifications: defaultQualifications,
+      degreesAndCerts: degrees.length > 0 ? degrees : [defaultQualifications],
+      experienceYears: Number.isFinite(Number(facultyForm.experienceYears))
+        ? Number(facultyForm.experienceYears)
+        : 0,
       achievements: facultyForm.achievements.trim(),
+      achievementPhotos: facultyForm.achievementPhotos.slice(0, 6),
       verifiedDetails: facultyForm.verifiedDetails.trim(),
       photoUrl: facultyForm.photoUrl.trim(),
       portraitTheme: 'slate-lapis',
@@ -412,61 +526,42 @@ export function AdminDashboard({
       return;
     }
 
+    const prevUrls = existing
+      ? [existing.photoUrl ?? '', ...(existing.achievementPhotos ?? [])]
+      : [];
+    const nextUrls = [payload.photoUrl ?? '', ...(payload.achievementPhotos ?? [])];
+
     try {
       setBusyAction('faculty');
       await upsertFaculty(payload, !editingFacultyId);
+      if (existing) {
+        await cleanupReplacedCloudinaryUrls(prevUrls, nextUrls);
+      }
       await onRefreshData(true, true);
       setEditingFacultyId(null);
       setFacultyForm({
         fullName: '',
         subject: '',
         department: '',
-        teachingLevel: 'Science',
+        teachingLevel: 'High School',
         shortIntro: '',
         qualifications: '',
         degreesText: '',
         experienceYears: 5,
         achievements: '',
+        achievementPhotos: [],
         verifiedDetails: '',
         photoUrl: '',
         displayOrder: portalData.faculty.length + 2,
       });
-      showToast('success', 'Faculty profile saved to Firestore.');
+      showToast(
+        'success',
+        editingFacultyId
+          ? 'Teacher/Staff profile updated in Database & Cloud.'
+          : 'Staff profile saved securely.'
+      );
     } catch (error) {
-      showToast('error', error instanceof Error ? error.message : 'Failed to save faculty.');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const submitAcademic = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const payload: AcademicResult = {
-      id: editingAcademicId ?? slugifyId('acad', academicForm.academicYear),
-      academicYear: academicForm.academicYear.trim(),
-      overallPassPercentage: Number(academicForm.overallPassPercentage),
-      sciencePassPercentage: Number(academicForm.sciencePassPercentage),
-      commercePassPercentage: Number(academicForm.commercePassPercentage),
-      artsPassPercentage: Number(academicForm.artsPassPercentage),
-      distinctionCount: Number(academicForm.distinctionCount),
-      topScoreSummary: academicForm.topScoreSummary.trim(),
-      achievementsNote: academicForm.achievementsNote.trim(),
-      isCurrent: academicForm.isCurrent,
-      isSample: false,
-    };
-    const err = validateAcademicInput(payload);
-    if (err) {
-      showToast('error', err);
-      return;
-    }
-    try {
-      setBusyAction('academic');
-      await upsertAcademicResult(payload, !editingAcademicId);
-      await onRefreshData(true, true);
-      setEditingAcademicId(null);
-      showToast('success', 'Academic performance record saved.');
-    } catch (error) {
-      showToast('error', error instanceof Error ? error.message : 'Failed to save academic result.');
+      showError(error, 'Failed to save faculty.');
     } finally {
       setBusyAction(null);
     }
@@ -500,9 +595,20 @@ export function AdminDashboard({
       return;
     }
 
+    const existing = editingEventId
+      ? portalData.events.find((ev) => ev.id === editingEventId) ?? null
+      : null;
+    const prevUrls = existing
+      ? [existing.coverImageUrl ?? '', ...(existing.galleryImages ?? [])]
+      : [];
+    const nextUrls = [payload.coverImageUrl ?? '', ...(payload.galleryImages ?? [])];
+
     try {
       setBusyAction('event');
       await upsertEvent(payload, !editingEventId);
+      if (existing) {
+        await cleanupReplacedCloudinaryUrls(prevUrls, nextUrls);
+      }
       await onRefreshData(true, true);
       setEditingEventId(null);
       setEventForm({
@@ -513,9 +619,9 @@ export function AdminDashboard({
         coverImageUrl: '',
         galleryUrlsText: '',
       });
-      showToast('success', 'College event saved.');
+      showToast('success', 'School event saved securely.');
     } catch (error) {
-      showToast('error', error instanceof Error ? error.message : 'Failed to save event.');
+      showError(error, 'Failed to save event.');
     } finally {
       setBusyAction(null);
     }
@@ -538,7 +644,7 @@ export function AdminDashboard({
       await onRefreshData(true, true);
       showToast('success', `Added category "${clean}".`);
     } catch (error) {
-      showToast('error', error instanceof Error ? error.message : 'Failed to add category.');
+      showError(error, 'Failed to add category.');
     } finally {
       setBusyAction(null);
     }
@@ -546,17 +652,27 @@ export function AdminDashboard({
 
   const submitSport = async (e: React.FormEvent) => {
     e.preventDefault();
+    const categoryClean = sportForm.category.trim();
+    const playerClean = sportForm.playerName.trim();
+    const yearClean = sportForm.year.trim();
+    const courseClean = sportForm.course.trim();
+    const rankClean = sportForm.rank.trim() || '1st Place · Gold Medal';
+
     const payload: SportsAchievement = {
-      id: editingSportId ?? slugifyId('spt', sportForm.playerName),
-      category: sportForm.category.trim(),
-      playerName: sportForm.playerName.trim(),
-      competitionName: sportForm.competitionName.trim(),
+      id: editingSportId ?? slugifyId('spt', playerClean),
+      category: categoryClean,
+      playerName: playerClean,
+      competitionName:
+        sportForm.competitionName.trim() || `${categoryClean} Championship ${yearClean}`,
       level: sportForm.level,
-      rank: sportForm.rank.trim(),
-      year: sportForm.year.trim(),
+      rank: rankClean,
+      year: yearClean,
+      course: courseClean,
       playerPhotoUrl: sportForm.playerPhotoUrl.trim(),
-      awardPhotoUrl: sportForm.awardPhotoUrl.trim(),
-      verifiedDetails: sportForm.verifiedDetails.trim(),
+      awardPhotoUrl: sportForm.awardPhotoUrl.trim() || sportForm.playerPhotoUrl.trim(),
+      verifiedDetails:
+        sportForm.verifiedDetails.trim() ||
+        `${playerClean}${courseClean ? ` · ${courseClean}` : ''} · ${categoryClean} (${yearClean})`,
       isSample: false,
     };
 
@@ -566,9 +682,20 @@ export function AdminDashboard({
       return;
     }
 
+    const existing = editingSportId
+      ? portalData.sports.find((sp) => sp.id === editingSportId) ?? null
+      : null;
+    const prevUrls = existing
+      ? [existing.playerPhotoUrl ?? '', existing.awardPhotoUrl ?? '']
+      : [];
+    const nextUrls = [payload.playerPhotoUrl ?? '', payload.awardPhotoUrl ?? ''];
+
     try {
       setBusyAction('sport');
       await upsertSport(payload, !editingSportId);
+      if (existing) {
+        await cleanupReplacedCloudinaryUrls(prevUrls, nextUrls);
+      }
       await onRefreshData(true, true);
       setEditingSportId(null);
       setSportForm({
@@ -576,58 +703,16 @@ export function AdminDashboard({
         playerName: '',
         competitionName: '',
         level: 'State',
-        rank: '',
+        rank: '1st Place · Gold Medal',
         year: '2026',
+        course: '',
         playerPhotoUrl: '',
         awardPhotoUrl: '',
         verifiedDetails: '',
       });
-      showToast('success', 'Sports achievement saved.');
+      showToast('success', 'Sports achievement saved securely.');
     } catch (error) {
-      showToast('error', error instanceof Error ? error.message : 'Failed to save sports honor.');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const submitStudent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const payload: StudentMemory = {
-      id: editingStudentId ?? slugifyId('stu', studentForm.fullName),
-      fullName: studentForm.fullName.trim(),
-      batchYear: studentForm.batchYear.trim(),
-      stream: studentForm.stream.trim(),
-      motivationalMessage: studentForm.motivationalMessage.trim(),
-      quoteFontStyle: studentForm.quoteFontStyle,
-      photoUrl: studentForm.photoUrl.trim(),
-      portraitTheme: 'ivory-blue',
-      consentConfirmed: studentForm.consentConfirmed,
-      isSample: false,
-    };
-
-    const err = validateStudentInput(payload);
-    if (err) {
-      showToast('error', err);
-      return;
-    }
-
-    try {
-      setBusyAction('student');
-      await upsertStudent(payload, !editingStudentId);
-      await onRefreshData(true, true);
-      setEditingStudentId(null);
-      setStudentForm({
-        fullName: '',
-        batchYear: '2026',
-        stream: 'Science',
-        motivationalMessage: '',
-        quoteFontStyle: 'auto',
-        photoUrl: '',
-        consentConfirmed: false,
-      });
-      showToast('success', 'Student batch memory saved.');
-    } catch (error) {
-      showToast('error', error instanceof Error ? error.message : 'Failed to save student memory.');
+      showError(error, 'Failed to save sports honor.');
     } finally {
       setBusyAction(null);
     }
@@ -663,19 +748,82 @@ export function AdminDashboard({
         description: '',
         sortYear: 2026,
       });
-      showToast('success', 'Timeline milestone saved.');
+      showToast('success', 'Timeline milestone saved to Firestore.');
     } catch (error) {
-      showToast('error', error instanceof Error ? error.message : 'Failed to save timeline milestone.');
+      showError(error, 'Failed to save timeline milestone.');
     } finally {
       setBusyAction(null);
     }
   };
 
+  const persistHeroImages = async (urls: string[]) => {
+    const previousUrls = [
+      ...(collegeFormRef.current.heroImages ?? []),
+      collegeFormRef.current.heroImageUrl ?? '',
+    ];
+    const cleanedUrls = urls.map((u) => u.trim()).filter(Boolean).slice(0, 10);
+    const next: CollegeInfo = {
+      ...collegeFormRef.current,
+      heroImages: cleanedUrls,
+      heroImageUrl: cleanedUrls[0] ?? '',
+      establishedYear: Number(collegeFormRef.current.establishedYear) || 1971,
+      isSamplePreview: false,
+    };
+    setCollegeForm(next);
+    collegeFormRef.current = next;
+
+    if (!adminStatus.isAdmin) {
+      showToast(
+        'error',
+        'Please sign in with the authorized school Google Admin account to save hero changes permanently.'
+      );
+      return;
+    }
+
+    const err = validateCollegeInfoInput(next);
+    if (err) {
+      showToast('error', err);
+      return;
+    }
+
+    const seq = ++heroSaveSeqRef.current;
+    try {
+      setBusyAction('heroSave');
+      await saveCollegeInfo(next);
+      await cleanupReplacedCloudinaryUrls(previousUrls, cleanedUrls);
+      // Only refresh remote state if this is the latest hero mutation
+      if (seq === heroSaveSeqRef.current) {
+        await onRefreshData(true, true);
+        showToast(
+          'success',
+          cleanedUrls.length === 0
+            ? 'Hero photo deleted from Database & Cloud.'
+            : 'Hero photos updated in Database & Cloud!'
+        );
+      }
+    } catch (error) {
+      showError(error, 'Failed to save hero photo changes.');
+    } finally {
+      if (seq === heroSaveSeqRef.current) {
+        heroSaveSeqRef.current = 0;
+        setBusyAction(null);
+      }
+    }
+  };
+
   const submitCollegeInfo = async (e: React.FormEvent) => {
     e.preventDefault();
+    const previousUrls = [
+      ...(portalData.collegeInfo.heroImages ?? []),
+      portalData.collegeInfo.heroImageUrl ?? '',
+    ];
+    const heroList = (collegeForm.heroImages ?? []).map((u) => u.trim()).filter(Boolean).slice(0, 10);
     const cleaned: CollegeInfo = {
       ...collegeForm,
+      heroImages: heroList,
+      heroImageUrl: heroList[0] ?? '',
       establishedYear: Number(collegeForm.establishedYear),
+      isSamplePreview: false,
     };
     const err = validateCollegeInfoInput(cleaned);
     if (err) {
@@ -685,100 +833,27 @@ export function AdminDashboard({
     try {
       setBusyAction('settings');
       await saveCollegeInfo(cleaned);
+      await cleanupReplacedCloudinaryUrls(previousUrls, heroList);
+      setCollegeForm(cleaned);
+      collegeFormRef.current = cleaned;
       await onRefreshData(true, true);
-      showToast('success', 'College identity & settings updated.');
+      showToast('success', 'Hero section & school info saved live!');
     } catch (error) {
-      showToast('error', error instanceof Error ? error.message : 'Failed to update college info.');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleAddAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newAdminForm.uid.trim() || !newAdminForm.email.trim() || !newAdminForm.displayName.trim()) {
-      showToast('error', 'UID, email, and display name are required.');
-      return;
-    }
-    try {
-      setBusyAction('adminRole');
-      await upsertAdminRole({
-        uid: newAdminForm.uid.trim(),
-        email: newAdminForm.email.trim(),
-        displayName: newAdminForm.displayName.trim(),
-        role: newAdminForm.role,
-      });
-      const updated = await listAdmins();
-      setAdmins(updated);
-      setNewAdminForm({ uid: '', email: '', displayName: '', role: 'editor' });
-      showToast('success', 'Authorized administrator added.');
-    } catch (error) {
-      showToast('error', error instanceof Error ? error.message : 'Failed to add administrator.');
+      showError(error, 'Failed to update school info.');
     } finally {
       setBusyAction(null);
     }
   };
 
   const tabs: { id: AdminTab; label: string; icon: React.ElementType }[] = [
-    { id: 'overview', label: 'Overview', icon: Database },
-    { id: 'settings', label: 'Hero & Info', icon: Settings },
-    { id: 'faculty', label: 'Faculty', icon: BookOpen },
-    { id: 'events', label: 'Gallery', icon: Calendar },
-    { id: 'students', label: 'Stories', icon: GraduationCap },
-    { id: 'sports', label: 'Sports', icon: ShieldCheck },
-    { id: 'timeline', label: 'History', icon: Milestone },
-    { id: 'academics', label: 'Academics', icon: Award },
-  ];
-
-  const stepGuide: {
-    step: string;
-    title: string;
-    desc: string;
-    tab: AdminTab;
-    stat: string;
-  }[] = [
-    {
-      step: 'Step 1',
-      title: 'Hero & College Info',
-      desc: 'Update college name, hero campus photo, contact details & upload keys.',
-      tab: 'settings',
-      stat: collegeForm.heroImageUrl ? 'Hero Set' : 'Needs Photo',
-    },
-    {
-      step: 'Step 2',
-      title: 'Faculty Profiles',
-      desc: 'Upload portraits, choose teaching level, subject, bio & experience.',
-      tab: 'faculty',
-      stat: `${portalData.faculty.length} Profiles`,
-    },
-    {
-      step: 'Step 3',
-      title: 'Live Events Gallery',
-      desc: 'Add event covers and append multiple photos directly to each gallery.',
-      tab: 'events',
-      stat: `${portalData.events.length} Events`,
-    },
-    {
-      step: 'Step 4',
-      title: 'Stories & Quote Fonts',
-      desc: 'Add student photo, motivation line & pick distinct story typography.',
-      tab: 'students',
-      stat: `${portalData.students.length} Stories`,
-    },
-    {
-      step: 'Step 5',
-      title: 'Sports Honors Podium',
-      desc: 'Upload 1st, 2nd & 3rd place champion photos and competition details.',
-      tab: 'sports',
-      stat: `${portalData.sports.length} Honors`,
-    },
-    {
-      step: 'Step 6',
-      title: 'College History',
-      desc: 'Add or edit chronological milestones in the college timeline.',
-      tab: 'timeline',
-      stat: `${portalData.timeline.length} Milestones`,
-    },
+    { id: 'hero', label: '1. Hero', icon: Database },
+    { id: 'faculty', label: '2. Teachers', icon: BookOpen },
+    { id: 'events', label: '3. Events', icon: Calendar },
+    { id: 'videos', label: '4. Videos', icon: Film },
+    { id: 'results', label: '5. Results', icon: Award },
+    { id: 'sports', label: '6. Sports', icon: ShieldCheck },
+    { id: 'timeline', label: '7. History', icon: Milestone },
+    { id: 'settings', label: 'School Info', icon: Settings },
   ];
 
   return (
@@ -798,7 +873,30 @@ export function AdminDashboard({
           ) : (
             <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
           )}
-          <span className="text-xs sm:text-sm font-medium">{toast.message}</span>
+          <span className="text-xs sm:text-sm font-medium flex-1">{toast.message}</span>
+          {toast.type === 'error' && needsStorageSetup(toast.message) && (
+            <button
+              type="button"
+              onClick={() => setShowStorageSetup(true)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-[11px] font-semibold hover:bg-amber-700 whitespace-nowrap shrink-0"
+            >
+              <CloudUpload className="w-3 h-3" />
+              Setup Upload
+            </button>
+          )}
+          {toast.type === 'error' &&
+            !adminStatus.isAdmin &&
+            toast.message.toLowerCase().includes('connect google admin') && (
+              <button
+                type="button"
+                onClick={handleGoogleSignIn}
+                disabled={busyAction === 'signin'}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-800 text-white text-[11px] font-semibold hover:bg-blue-900 whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                <LogIn className="w-3 h-3" />
+                {busyAction === 'signin' ? 'Connecting...' : 'Sign In'}
+              </button>
+            )}
         </div>
       )}
 
@@ -808,21 +906,25 @@ export function AdminDashboard({
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
             <span className="inline-flex items-center gap-1 font-semibold text-blue-800">
               <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-              {adminStatus.role === 'super_admin' ? 'Super Administrator' : 'Portal Editor'}
+              {adminStatus.role === 'super_admin'
+                ? 'Super Administrator'
+                : adminStatus.role === 'editor'
+                ? 'Portal Editor'
+                : 'Temporary Passcode Session'}
             </span>
             <span aria-hidden="true">·</span>
-            <span className="truncate">{user.email}</span>
+            <span className="truncate">{user?.email || 'Unlocked with passcode'}</span>
           </div>
           <h1 className="font-display text-2xl sm:text-4xl font-semibold text-slate-950 leading-tight">
-            College Portal Admin Studio
+            G H S High School Admin Studio
           </h1>
           <p className="text-xs text-slate-500">
-            Private workspace protected by verified admin sign-in & Cloud Firestore access rules.
+            Manage HR, faculty, clerk &amp; peon profiles, events, sports, result banner, videos, and history.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {!portalData.isCloudInitialized && (
+          {adminStatus.isAdmin && !portalData.isCloudInitialized && (
             <button
               type="button"
               onClick={handleInitializeCloud}
@@ -836,21 +938,110 @@ export function AdminDashboard({
           <button
             type="button"
             onClick={handleLockAndExit}
+            data-testid="lock-admin-btn"
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium hover:bg-blue-900 transition-colors"
           >
             <Lock className="w-3.5 h-3.5" />
-            Lock & Exit
+            Lock Admin
           </button>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs sm:text-sm font-medium hover:bg-slate-50 transition-colors"
-          >
-            <LogOut className="w-4 h-4" />
-            Sign Out
-          </button>
+          {user && (
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs sm:text-sm font-medium hover:bg-slate-50 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign Out
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Live Firestore & Demo Data Status Strip */}
+      {(() => {
+          const sampleCount = countSampleRecords(portalData);
+          const needsSync = !portalData.isCloudInitialized;
+          return (
+            <div
+              data-testid="firestore-live-status"
+              className={`mb-6 rounded-2xl border px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                needsSync
+                  ? 'border-blue-200 bg-blue-50/80'
+                  : 'border-emerald-200 bg-emerald-50/75'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 text-xs text-slate-800">
+                <Database
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    needsSync ? 'text-blue-700' : 'text-emerald-700'
+                  }`}
+                  aria-hidden="true"
+                />
+                <p className="leading-relaxed">
+                  {needsSync ? (
+                    <>
+                      <span className="font-semibold text-slate-950">Connected to Firestore</span> — currently showing preview demo items. Delete any single demo item below, or remove all demos at once.
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-semibold text-emerald-950">Firestore Live &amp; Connected</span>
+                      {sampleCount > 0
+                        ? ` · ${sampleCount} demo item${sampleCount === 1 ? '' : 's'} still in database.`
+                        : ' · All demo items removed. Every save, upload & delete is saved permanently.'}
+                    </>
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {serverCloudinaryReady ? (
+                  <span
+                    data-testid="server-cloudinary-active"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-semibold"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5" />
+                    Server Cloudinary Active
+                  </span>
+                ) : (
+                  firebaseBucketExists === false &&
+                  !hasCloudinary && (
+                    <button
+                      type="button"
+                      onClick={() => setShowStorageSetup(true)}
+                      data-testid="setup-storage-btn"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 transition-colors"
+                    >
+                      <CloudUpload className="w-3.5 h-3.5" />
+                      Setup Upload Storage
+                    </button>
+                  )
+                )}
+                {needsSync && (
+                  <button
+                    type="button"
+                    onClick={handleInitializeCloud}
+                    disabled={busyAction === 'init' || busyAction === 'clearDemo'}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-800 text-white text-xs font-semibold hover:bg-blue-900 transition-colors disabled:opacity-60"
+                  >
+                    <Database className="w-3.5 h-3.5" />
+                    {busyAction === 'init' ? 'Syncing...' : 'Keep & Sync Demo Data'}
+                  </button>
+                )}
+                {(needsSync || sampleCount > 0) && (
+                  <button
+                    type="button"
+                    onClick={handleClearAllDemoData}
+                    disabled={busyAction === 'clearDemo' || busyAction === 'init'}
+                    data-testid="clear-all-demo-btn"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200 bg-white text-red-700 text-xs font-semibold hover:bg-red-50 transition-colors disabled:opacity-60"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {busyAction === 'clearDemo' ? 'Removing...' : 'Remove All Demo Data'}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
       {/* Smooth Mobile Horizontal Scrollable Tab Strip */}
       <div
@@ -881,916 +1072,879 @@ export function AdminDashboard({
         })}
       </div>
 
-      {/* Tab Content */}
-      {activeTab === 'overview' && (
-        <div className="space-y-6">
-          {!portalData.isCloudInitialized && (
-            <div className="glass-surface rounded-2xl p-5 sm:p-6 border border-blue-200 bg-blue-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <Info className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Database Awaiting Initial Sync
-                  </h2>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Click “Sync Sample to Firestore” once so all sample sections are stored in your live database and editable permanently.
-                  </p>
-                </div>
+      {/* STEP 1: HERO HEADER & PHOTOS TAB */}
+      {activeTab === 'hero' && (
+        <form
+          onSubmit={submitCollegeInfo}
+          className="space-y-6"
+          data-testid="admin-hero-tab"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-slate-950">
+                Step 1 · Hero Header &amp; Photos
+              </h2>
+              <p className="text-sm text-slate-600 mt-1">
+                Edit your School Name, Hero Header Line, and campus photos below. Changes show live in the preview and on the main Hero section.
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={busyAction === 'settings' || busyAction === 'heroSave'}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-800 text-white text-sm font-semibold hover:bg-blue-900 transition-colors disabled:opacity-60"
+            >
+              <Save className="w-4 h-4" />
+              {busyAction === 'settings' || busyAction === 'heroSave' ? 'Saving...' : 'Save Hero Section'}
+            </button>
+          </div>
+
+          <div className="glass-surface-strong rounded-3xl p-5 sm:p-6 space-y-6">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                  School Name / Main Hero Title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={collegeForm.name}
+                  onChange={(e) => setCollegeForm((p) => ({ ...p, name: e.target.value }))}
+                  placeholder="e.g., G H S High School"
+                  data-testid="hero-school-name-input"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
               </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                  Navbar Short Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={collegeForm.shortName}
+                  onChange={(e) => setCollegeForm((p) => ({ ...p, shortName: e.target.value }))}
+                  placeholder="e.g., GHS Ranjol Kheni"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                Hero Header Line / Tagline *
+              </label>
+              <input
+                type="text"
+                required
+                value={collegeForm.tagline}
+                onChange={(e) => setCollegeForm((p) => ({ ...p, tagline: e.target.value }))}
+                placeholder="e.g., Empowering Young Minds · Excellence Since 1971"
+                data-testid="hero-tagline-input"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <AdminMultiImageField
+              label="Upload Hero Campus Photos"
+              helperText="Visitors can click the hero banner on the website to switch between these photos smoothly."
+              values={
+                Array.isArray(collegeForm.heroImages)
+                  ? collegeForm.heroImages
+                  : collegeForm.heroImageUrl
+                  ? [collegeForm.heroImageUrl]
+                  : []
+              }
+              onChange={(urls) => {
+                void persistHeroImages(urls);
+              }}
+              onRequestRemove={(idx) => {
+                const currentUrls = Array.isArray(collegeForm.heroImages)
+                  ? collegeForm.heroImages
+                  : collegeForm.heroImageUrl
+                  ? [collegeForm.heroImageUrl]
+                  : [];
+                setConfirmState({
+                  title: 'Are you sure?',
+                  message: `Are you sure you want to delete Hero Photo #${idx + 1} from both Database & Cloud?`,
+                  onConfirm: async () => {
+                    await persistHeroImages(currentUrls.filter((_, i) => i !== idx));
+                  },
+                });
+              }}
+              maxImages={10}
+              recommendedLabel="5–6 recommended · auto-saves"
+              cloudName={collegeForm.cloudinaryCloudName}
+              uploadPreset={collegeForm.cloudinaryUploadPreset}
+              fallbackType="campus"
+              onErrorToast={(msg) => showError(msg)}
+              onSuccessToast={(msg) => showToast('success', msg)}
+            />
+
+            <AdminHeroPreview
+              collegeName={collegeForm.name}
+              tagline={collegeForm.tagline}
+              images={
+                Array.isArray(collegeForm.heroImages)
+                  ? collegeForm.heroImages
+                  : collegeForm.heroImageUrl
+                  ? [collegeForm.heroImageUrl]
+                  : []
+              }
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/70">
+              <button
+                type="submit"
+                disabled={busyAction === 'settings' || busyAction === 'heroSave'}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900 transition-colors disabled:opacity-60"
+              >
+                <Save className="w-4 h-4" />
+                {busyAction === 'settings' || busyAction === 'heroSave' ? 'Saving...' : 'Save Hero Section'}
+              </button>
               <button
                 type="button"
-                onClick={handleInitializeCloud}
-                disabled={busyAction === 'init'}
-                className="px-4 py-2.5 rounded-xl bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 transition-colors shrink-0"
+                onClick={() => setActiveTab('faculty')}
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-800 hover:text-blue-950"
               >
-                {busyAction === 'init' ? 'Syncing...' : 'Sync Sample to Firestore'}
+                Next: 2. Teachers
+                <ArrowRight className="w-4 h-4" />
               </button>
             </div>
-          )}
-
-          {/* Step-by-Step Control Center Cards */}
-          <div className="space-y-3">
-            <h2 className="font-display text-2xl font-semibold text-slate-950">
-              Step-by-Step Portal Controls
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {stepGuide.map((item) => (
-                <button
-                  key={item.step}
-                  type="button"
-                  onClick={() => setActiveTab(item.tab)}
-                  className="group glass-surface rounded-2xl p-5 text-left hover:bg-white transition-all border border-white hover:border-blue-200 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-medium">
-                      <span className="uppercase tracking-[0.14em] text-blue-800 font-semibold">
-                        {item.step}
-                      </span>
-                      <span className="font-mono-tabular text-slate-500">{item.stat}</span>
-                    </div>
-                    <h3 className="font-display text-xl font-semibold text-slate-950">
-                      {item.title}
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed">{item.desc}</p>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-900 group-hover:text-blue-800">
-                    Open Editor
-                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                  </span>
-                </button>
-              ))}
-            </div>
           </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-            {[
-              { label: 'Faculty Profiles', count: portalData.faculty.length },
-              { label: 'Events & Galleries', count: portalData.events.length },
-              { label: 'Student Stories', count: portalData.students.length },
-              {
-                label: 'Cloud Status',
-                count: portalData.isCloudInitialized ? 'Synced' : 'Preview',
-              },
-            ].map((stat) => (
-              <div key={stat.label} className="glass-surface rounded-2xl p-4 sm:p-5">
-                <p className="text-[11px] sm:text-xs text-slate-500">{stat.label}</p>
-                <p className="font-mono-tabular text-xl sm:text-2xl font-semibold text-slate-950 mt-1">
-                  {stat.count}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          {adminStatus.isBootstrapped && (
-            <div className="glass-surface rounded-3xl p-6 sm:p-8 space-y-6">
-              <div className="flex items-center gap-2">
-                <Users className="w-5 h-5 text-blue-700" />
-                <h2 className="font-display text-2xl font-semibold text-slate-950">
-                  Authorized Administrators
-                </h2>
-              </div>
-
-              <form onSubmit={handleAddAdmin} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <input
-                  type="text"
-                  placeholder="Firebase User UID"
-                  value={newAdminForm.uid}
-                  onChange={(e) => setNewAdminForm((p) => ({ ...p, uid: e.target.value }))}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-                <input
-                  type="email"
-                  placeholder="Email address"
-                  value={newAdminForm.email}
-                  onChange={(e) => setNewAdminForm((p) => ({ ...p, email: e.target.value }))}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Display name"
-                  value={newAdminForm.displayName}
-                  onChange={(e) =>
-                    setNewAdminForm((p) => ({ ...p, displayName: e.target.value }))
-                  }
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-                <div className="flex gap-2">
-                  <select
-                    value={newAdminForm.role}
-                    onChange={(e) =>
-                      setNewAdminForm((p) => ({
-                        ...p,
-                        role: e.target.value as 'super_admin' | 'editor',
-                      }))
-                    }
-                    className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm flex-1"
-                  >
-                    <option value="editor">Editor</option>
-                    <option value="super_admin">Super Admin</option>
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={busyAction === 'adminRole'}
-                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900"
-                  >
-                    Add
-                  </button>
-                </div>
-              </form>
-
-              {admins.length > 0 && (
-                <div className="divide-y divide-slate-200/70">
-                  {admins.map((adm) => (
-                    <div
-                      key={adm.uid}
-                      className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
-                    >
-                      <div>
-                        <span className="font-medium text-slate-900">{adm.displayName}</span>{' '}
-                        <span className="text-slate-500">· {adm.email}</span>{' '}
-                        <span className="text-xs font-mono-tabular text-blue-800">
-                          · {adm.role}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirmState({
-                            title: 'Revoke Admin Access',
-                            message: `Remove administrator permissions for ${adm.email}?`,
-                            onConfirm: async () => {
-                              await removeAdminRole(adm.uid);
-                              setAdmins(await listAdmins());
-                              showToast('success', 'Administrator removed.');
-                            },
-                          })
-                        }
-                        className="text-xs text-red-600 hover:text-red-800 font-medium"
-                      >
-                        Revoke
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        </form>
       )}
 
-      {/* FACULTY MANAGEMENT TAB */}
+      {/* STEP 2: TEACHERS & STAFF MANAGEMENT TAB */}
       {activeTab === 'faculty' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <form
-            onSubmit={submitFaculty}
-            className="lg:col-span-5 glass-surface-strong rounded-3xl p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-2xl font-semibold text-slate-950">
-                {editingFacultyId ? 'Edit Faculty Profile' : 'Add Faculty Profile'}
+        <div className="space-y-8">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-slate-950">
+                Step 2 · High School Teachers &amp; Staff
               </h2>
+              <p className="text-sm text-slate-600 mt-1">
+                Strictly for G H S High School. Select the role (HR, Teacher, Clerk, or Peon), upload photo &amp; optional certificates.
+              </p>
+            </div>
+            <span className="inline-flex items-center px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold">
+              High School Only
+            </span>
+          </div>
+
+          <form
+            ref={facultyFormRef}
+            onSubmit={submitFaculty}
+            className="glass-surface-strong rounded-3xl p-5 sm:p-7 space-y-6 scroll-mt-24"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h3 className="font-display text-xl font-semibold text-slate-950">
+                  {editingFacultyId
+                    ? `Editing Staff Profile: ${facultyForm.fullName || 'Teacher'}`
+                    : 'Add Staff Member'}
+                </h3>
+                {editingFacultyId && (
+                  <p className="text-xs font-medium text-blue-800">
+                    Edit any mistake below (name, role, photo, description, or certificates) and click Update Profile.
+                  </p>
+                )}
+              </div>
               {editingFacultyId && (
                 <button
                   type="button"
-                  onClick={() => setEditingFacultyId(null)}
-                  className="text-xs text-slate-500 hover:text-slate-900"
+                  onClick={() => {
+                    setEditingFacultyId(null);
+                    setFacultyForm({
+                      fullName: '',
+                      subject: '',
+                      department: '',
+                      teachingLevel: 'High School',
+                      shortIntro: '',
+                      qualifications: '',
+                      degreesText: '',
+                      experienceYears: 5,
+                      achievements: '',
+                      achievementPhotos: [],
+                      verifiedDetails: '',
+                      photoUrl: '',
+                      displayOrder: portalData.faculty.length + 1,
+                    });
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900"
                 >
                   Cancel Edit
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={facultyForm.fullName}
-                  onChange={(e) => setFacultyForm((p) => ({ ...p, fullName: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Teaching Level *
-                </label>
-                <select
-                  value={facultyForm.teachingLevel}
-                  onChange={(e) =>
-                    setFacultyForm((p) => ({
-                      ...p,
-                      teachingLevel: e.target.value as TeachingLevel,
-                    }))
-                  }
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                >
-                  {TEACHING_LEVELS.map((lvl) => (
-                    <option key={lvl} value={lvl}>
-                      {lvl}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Subject Taught *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={facultyForm.subject}
-                  onChange={(e) => setFacultyForm((p) => ({ ...p, subject: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Department *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={facultyForm.department}
-                  onChange={(e) => setFacultyForm((p) => ({ ...p, department: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Qualifications *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={facultyForm.qualifications}
-                  onChange={(e) =>
-                    setFacultyForm((p) => ({ ...p, qualifications: e.target.value }))
-                  }
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Experience (Yrs)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={70}
-                    value={facultyForm.experienceYears}
-                    onChange={(e) =>
-                      setFacultyForm((p) => ({
-                        ...p,
-                        experienceYears: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Order</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={999}
-                    value={facultyForm.displayOrder}
-                    onChange={(e) =>
-                      setFacultyForm((p) => ({ ...p, displayOrder: Number(e.target.value) }))
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Short Professional Introduction *
-              </label>
-              <textarea
-                rows={3}
-                required
-                value={facultyForm.shortIntro}
-                onChange={(e) => setFacultyForm((p) => ({ ...p, shortIntro: e.target.value }))}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Degrees & Certifications (one per line)
-              </label>
-              <textarea
-                rows={3}
-                value={facultyForm.degreesText}
-                onChange={(e) => setFacultyForm((p) => ({ ...p, degreesText: e.target.value }))}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Professional Achievements
-              </label>
-              <textarea
-                rows={2}
-                value={facultyForm.achievements}
-                onChange={(e) => setFacultyForm((p) => ({ ...p, achievements: e.target.value }))}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Additional Verified Info
-              </label>
-              <input
-                type="text"
-                value={facultyForm.verifiedDetails}
-                onChange={(e) =>
-                  setFacultyForm((p) => ({ ...p, verifiedDetails: e.target.value }))
-                }
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-            </div>
-
             <AdminImageField
-              label="Faculty Portrait Photograph"
+              label="1. Portrait Photo (Select photo to adjust & crop in circle)"
               value={facultyForm.photoUrl}
               onChange={(url) => setFacultyForm((p) => ({ ...p, photoUrl: url }))}
               cloudName={collegeForm.cloudinaryCloudName}
               uploadPreset={collegeForm.cloudinaryUploadPreset}
               fallbackType="faculty"
-              previewName={facultyForm.fullName || 'Faculty'}
-              onErrorToast={(msg) => showToast('error', msg)}
+              previewName={facultyForm.fullName || 'Staff Member'}
+              onErrorToast={(msg) => showError(msg)}
+              onFileSelectedForCrop={(file) => {
+                const objectUrl = URL.createObjectURL(file);
+                setCropState((prev) => {
+                  if (prev?.isObjectUrl) URL.revokeObjectURL(prev.src);
+                  return { src: objectUrl, fileName: file.name, isObjectUrl: true };
+                });
+              }}
+              onAdjustPhoto={
+                facultyForm.photoUrl
+                  ? () => {
+                      setCropState({
+                        src: facultyForm.photoUrl,
+                        fileName: `${slugifyId('staff', facultyForm.fullName || 'portrait')}.jpg`,
+                        isObjectUrl: false,
+                      });
+                    }
+                  : undefined
+              }
             />
 
-            <button
-              type="submit"
-              disabled={busyAction === 'faculty'}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900 transition-colors disabled:opacity-60"
-            >
-              <Save className="w-4 h-4" />
-              {busyAction === 'faculty'
-                ? 'Saving...'
-                : editingFacultyId
-                ? 'Update Faculty Profile'
-                : 'Add Faculty Profile'}
-            </button>
-          </form>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                  2. Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g., Mrs. Kavita Rao"
+                  value={facultyForm.fullName}
+                  onChange={(e) => setFacultyForm((p) => ({ ...p, fullName: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
 
-          <div className="lg:col-span-7 space-y-3">
-            {portalData.faculty.map((f) => (
-              <div
-                key={f.id}
-                className="glass-surface rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-xs text-slate-500">
-                    <span className="font-mono-tabular">#{f.displayOrder}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-blue-800 font-medium">{f.teachingLevel}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{f.department}</span>
-                  </div>
-                  <h3 className="font-display text-xl font-semibold text-slate-950">
-                    {f.fullName}
-                  </h3>
-                  <p className="text-xs text-slate-600">
-                    {f.subject} · {f.qualifications}
-                  </p>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-800">
+                    3. Select Role (High School) *
+                  </label>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Display order: HR → High School Teacher → Clerk → Peon
+                  </span>
                 </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingFacultyId(f.id);
-                      setFacultyForm({
-                        fullName: f.fullName,
-                        subject: f.subject,
-                        department: f.department,
-                        teachingLevel: f.teachingLevel,
-                        shortIntro: f.shortIntro,
-                        qualifications: f.qualifications,
-                        degreesText: f.degreesAndCerts.join('\n'),
-                        experienceYears: f.experienceYears,
-                        achievements: f.achievements ?? '',
-                        verifiedDetails: f.verifiedDetails ?? '',
-                        photoUrl: f.photoUrl ?? '',
-                        displayOrder: f.displayOrder,
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-blue-800"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        title: 'Delete Faculty Profile',
-                        message: `Remove ${f.fullName} from the faculty directory?`,
-                        onConfirm: async () => {
-                          await deleteFaculty(f.id);
-                          await onRefreshData(true, true);
-                          showToast('success', 'Faculty profile deleted.');
-                        },
-                      })
-                    }
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50/70 text-xs font-medium text-red-700 hover:bg-red-100"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Remove
-                  </button>
+                <div
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-2.5"
+                  role="radiogroup"
+                  aria-label="Select staff role"
+                  data-testid="faculty-role-select"
+                >
+                  {STAFF_ROLES.map((role) => {
+                    const active = normalizeStaffRole(facultyForm.teachingLevel) === role;
+                    const displayLabel = role === 'High School' ? 'Teacher' : role;
+                    const subLabel =
+                      role === 'HR'
+                        ? 'Head · Shown First'
+                        : role === 'High School'
+                        ? 'High School'
+                        : role === 'Clerk'
+                        ? 'Office Clerk'
+                        : 'Shown Last';
+                    const testId = `role-btn-${role.toLowerCase().replace(/\s+/g, '-')}`;
+                    return (
+                      <button
+                        key={role}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        data-testid={testId}
+                        onClick={() =>
+                          setFacultyForm((p) => ({
+                            ...p,
+                            teachingLevel: role as TeachingLevel,
+                          }))
+                        }
+                        className={`rounded-2xl px-3.5 py-3 text-left border transition-all cursor-pointer ${
+                          active
+                            ? 'bg-blue-800 text-white border-blue-900 shadow-md ring-2 ring-blue-300/60'
+                            : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
+                        }`}
+                      >
+                        <span className="block text-sm font-semibold leading-tight">
+                          {displayLabel}
+                        </span>
+                        <span
+                          className={`block text-[11px] mt-0.5 ${
+                            active ? 'text-blue-100' : 'text-slate-500'
+                          }`}
+                        >
+                          {subLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-            ))}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                  4. Description *
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  maxLength={400}
+                  placeholder="Write a clear professional description about this staff member (subjects taught, responsibilities, achievements)..."
+                  value={facultyForm.shortIntro}
+                  onChange={(e) => setFacultyForm((p) => ({ ...p, shortIntro: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <p className="text-[11px] text-slate-500 mt-1 text-right font-mono-tabular">
+                  {facultyForm.shortIntro.length}/400
+                </p>
+              </div>
+            </div>
+
+            <AdminMultiImageField
+              label="5. Certificates / Achievement Photos (Optional)"
+              helperText="Upload 2–3 certificates or awards if available. Completely optional — you can save with 0 certificates."
+              values={facultyForm.achievementPhotos}
+              onChange={(urls) => setFacultyForm((p) => ({ ...p, achievementPhotos: urls }))}
+              onRequestRemove={(idx) =>
+                setConfirmState({
+                  title: 'Are you sure?',
+                  message: `Are you sure you want to remove Certificate Photo #${idx + 1}? Click Update Profile afterward to sync deletion.`,
+                  onConfirm: async () => {
+                    setFacultyForm((p) => ({
+                      ...p,
+                      achievementPhotos: p.achievementPhotos.filter((_, i) => i !== idx),
+                    }));
+                  },
+                })
+              }
+              maxImages={6}
+              recommendedLabel="Optional · 2–3 recommended"
+              cloudName={collegeForm.cloudinaryCloudName}
+              uploadPreset={collegeForm.cloudinaryUploadPreset}
+              fallbackType="event"
+              onErrorToast={(msg) => showError(msg)}
+              onSuccessToast={(msg) => showToast('success', msg)}
+            />
+
+            <details className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <summary className="cursor-pointer text-xs font-semibold text-slate-700 select-none">
+                Optional Extra Details (Subject, Qualifications, Experience, Display Order)
+              </summary>
+              <div className="pt-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Subject / Job Title
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g., Mathematics / Kannada"
+                      value={facultyForm.subject}
+                      onChange={(e) => setFacultyForm((p) => ({ ...p, subject: e.target.value }))}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Qualifications
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g., B.Ed., M.A."
+                      value={facultyForm.qualifications}
+                      onChange={(e) =>
+                        setFacultyForm((p) => ({ ...p, qualifications: e.target.value }))
+                      }
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Experience (Years)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={70}
+                      value={facultyForm.experienceYears}
+                      onChange={(e) =>
+                        setFacultyForm((p) => ({
+                          ...p,
+                          experienceYears: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Section / Department
+                    </label>
+                    <input
+                      type="text"
+                      value={facultyForm.department}
+                      onChange={(e) =>
+                        setFacultyForm((p) => ({ ...p, department: e.target.value }))
+                      }
+                      placeholder="Auto-filled as High School"
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Display Order
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={facultyForm.displayOrder}
+                      onChange={(e) =>
+                        setFacultyForm((p) => ({ ...p, displayOrder: Number(e.target.value) }))
+                      }
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Degrees &amp; Certifications (one per line)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={facultyForm.degreesText}
+                    onChange={(e) => setFacultyForm((p) => ({ ...p, degreesText: e.target.value }))}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Achievements Summary
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={facultyForm.achievements}
+                    onChange={(e) =>
+                      setFacultyForm((p) => ({ ...p, achievements: e.target.value }))
+                    }
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Extra Verified Info
+                  </label>
+                  <input
+                    type="text"
+                    value={facultyForm.verifiedDetails}
+                    onChange={(e) =>
+                      setFacultyForm((p) => ({ ...p, verifiedDetails: e.target.value }))
+                    }
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  />
+                </div>
+              </div>
+            </details>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <button
+                type="submit"
+                disabled={busyAction === 'faculty'}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-blue-800 text-white text-sm font-semibold hover:bg-blue-900 transition-colors disabled:opacity-60"
+              >
+                <Save className="w-4 h-4" />
+                {busyAction === 'faculty'
+                  ? 'Saving...'
+                  : editingFacultyId
+                  ? 'Update Profile'
+                  : 'Save Staff Member'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('events')}
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-800 hover:text-blue-950"
+              >
+                Next: 3. Events
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </form>
+
+          {/* Uploaded Teachers & Staff Directly Below */}
+          <div className="space-y-3">
+            <h3 className="font-display text-xl font-semibold text-slate-950">
+              Uploaded Teachers &amp; Staff ({portalData.faculty.length})
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {sortFacultyByRoleOrder(portalData.faculty).map((f) => (
+                <div
+                  key={f.id}
+                  className="glass-surface rounded-2xl p-4 flex items-center gap-4 border border-white"
+                >
+                  <LazyImage
+                    src={f.photoUrl}
+                    alt={f.fullName}
+                    imgWidth={160}
+                    fallbackType="faculty"
+                    fallbackName={f.fullName}
+                    portraitTheme={f.portraitTheme}
+                    wrapperClassName="w-16 h-16 rounded-full overflow-hidden border-2 border-white shadow-sm bg-slate-100 shrink-0"
+                    className="w-full h-full object-cover object-top"
+                  />
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                      <span className="font-semibold text-blue-800">
+                        {normalizeStaffRole(f.teachingLevel)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-tabular">{f.experienceYears} yrs</span>
+                      {f.isSample && (
+                        <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-semibold uppercase tracking-wide">
+                          Demo
+                        </span>
+                      )}
+                    </div>
+                    <h4 className="font-display text-lg font-semibold text-slate-950 truncate">
+                      {f.fullName}
+                    </h4>
+                    <p className="text-xs text-slate-600 line-clamp-1">{f.subject}</p>
+                    <div className="flex items-center gap-2 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingFacultyId(f.id);
+                          setFacultyForm({
+                            fullName: f.fullName,
+                            subject: f.subject,
+                            department: f.department,
+                            teachingLevel: normalizeStaffRole(f.teachingLevel),
+                            shortIntro: f.shortIntro,
+                            qualifications: f.qualifications,
+                            degreesText: f.degreesAndCerts.join('\n'),
+                            experienceYears: f.experienceYears,
+                            achievements: f.achievements ?? '',
+                            achievementPhotos: f.achievementPhotos ?? [],
+                            verifiedDetails: f.verifiedDetails ?? '',
+                            photoUrl: f.photoUrl ?? '',
+                            displayOrder: f.displayOrder,
+                          });
+                          facultyFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-blue-800"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            title: 'Are you sure?',
+                            message: `Are you sure you want to delete ${f.fullName}? This removes their profile and uploaded photos from both Database & Cloud.`,
+                            onConfirm: async () => {
+                              await deleteWithDemoHandling(
+                                'faculty',
+                                f.id,
+                                () => deleteFaculty(f.id),
+                                'Staff profile deleted from Database & Cloud.'
+                              );
+                            },
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      {/* ACADEMICS MANAGEMENT TAB */}
-      {activeTab === 'academics' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      {/* PREVIOUS RESULT BANNERS TAB */}
+      {activeTab === 'results' && (
+        <AdminResultsTab
+          results={portalData.academicResults}
+          cloudName={collegeForm.cloudinaryCloudName}
+          uploadPreset={collegeForm.cloudinaryUploadPreset}
+          onSave={async (item, isNew) => {
+            const existing = portalData.academicResults.find((r) => r.id === item.id);
+            await upsertAcademicResult(item, isNew);
+            if (existing?.bannerImageUrl && existing.bannerImageUrl !== item.bannerImageUrl) {
+              await cleanupReplacedCloudinaryUrls(
+                [existing.bannerImageUrl],
+                item.bannerImageUrl ? [item.bannerImageUrl] : []
+              );
+            }
+            await onRefreshData(true, true);
+            showToast('success', 'Result banner saved securely.');
+          }}
+          onDelete={(id) =>
+            setConfirmState({
+              title: 'Are you sure?',
+              message: 'Are you sure you want to delete this result banner from both Database & Cloud?',
+              onConfirm: async () => {
+                await deleteWithDemoHandling(
+                  'academicResults',
+                  id,
+                  () => deleteAcademicResult(id),
+                  'Result banner deleted from Database & Cloud.'
+                );
+              },
+            })
+          }
+          onErrorToast={(msg) => showError(msg)}
+        />
+      )}
+
+      {/* STEP 3: EVENTS MANAGEMENT TAB */}
+      {activeTab === 'events' && (
+        <div className="space-y-8">
+          <div>
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-slate-950">
+              Step 3 · School Events
+            </h2>
+            <p className="text-sm text-slate-600 mt-1">
+              Enter the event name, description, and upload 7–8 photos below. Uploaded events appear right underneath with a Delete button.
+            </p>
+          </div>
+
           <form
-            onSubmit={submitAcademic}
-            className="lg:col-span-5 glass-surface-strong rounded-3xl p-6 space-y-4"
+            ref={eventFormRef}
+            onSubmit={submitEvent}
+            className="glass-surface-strong rounded-3xl p-5 sm:p-7 space-y-5 scroll-mt-24"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-2xl font-semibold text-slate-950">
-                {editingAcademicId ? 'Edit Academic Year' : 'Add Academic Result'}
-              </h2>
-              {editingAcademicId && (
+              <h3 className="font-display text-xl font-semibold text-slate-950">
+                {editingEventId ? 'Editing Event' : 'Add New School Event'}
+              </h3>
+              {editingEventId && (
                 <button
                   type="button"
-                  onClick={() => setEditingAcademicId(null)}
-                  className="text-xs text-slate-500"
+                  onClick={() => setEditingEventId(null)}
+                  className="px-3 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600"
                 >
-                  Cancel
+                  Cancel Edit
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-1">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Academic Year *
+                  Event Title *
                 </label>
                 <input
                   type="text"
                   required
-                  value={academicForm.academicYear}
-                  onChange={(e) =>
-                    setAcademicForm((p) => ({ ...p, academicYear: e.target.value }))
-                  }
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Distinction Count *
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={5000}
-                  required
-                  value={academicForm.distinctionCount}
-                  onChange={(e) =>
-                    setAcademicForm((p) => ({
-                      ...p,
-                      distinctionCount: Number(e.target.value),
-                    }))
-                  }
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Overall Pass %
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min={0}
-                  max={100}
-                  value={academicForm.overallPassPercentage}
-                  onChange={(e) =>
-                    setAcademicForm((p) => ({
-                      ...p,
-                      overallPassPercentage: Number(e.target.value),
-                    }))
-                  }
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Science Pass %
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min={0}
-                  max={100}
-                  value={academicForm.sciencePassPercentage}
-                  onChange={(e) =>
-                    setAcademicForm((p) => ({
-                      ...p,
-                      sciencePassPercentage: Number(e.target.value),
-                    }))
-                  }
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Commerce Pass %
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min={0}
-                  max={100}
-                  value={academicForm.commercePassPercentage}
-                  onChange={(e) =>
-                    setAcademicForm((p) => ({
-                      ...p,
-                      commercePassPercentage: Number(e.target.value),
-                    }))
-                  }
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Arts Pass %</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min={0}
-                  max={100}
-                  value={academicForm.artsPassPercentage}
-                  onChange={(e) =>
-                    setAcademicForm((p) => ({
-                      ...p,
-                      artsPassPercentage: Number(e.target.value),
-                    }))
-                  }
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Top Score Summary *
-              </label>
-              <input
-                type="text"
-                required
-                value={academicForm.topScoreSummary}
-                onChange={(e) =>
-                  setAcademicForm((p) => ({ ...p, topScoreSummary: e.target.value }))
-                }
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Academic Achievements Note *
-              </label>
-              <textarea
-                rows={3}
-                required
-                value={academicForm.achievementsNote}
-                onChange={(e) =>
-                  setAcademicForm((p) => ({ ...p, achievementsNote: e.target.value }))
-                }
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-            </div>
-
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                checked={academicForm.isCurrent}
-                onChange={(e) =>
-                  setAcademicForm((p) => ({ ...p, isCurrent: e.target.checked }))
-                }
-              />
-              Mark as featured current academic year
-            </label>
-
-            <button
-              type="submit"
-              disabled={busyAction === 'academic'}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900 transition-colors"
-            >
-              <Save className="w-4 h-4" />
-              {busyAction === 'academic' ? 'Saving...' : 'Save Academic Record'}
-            </button>
-          </form>
-
-          <div className="lg:col-span-7 space-y-3">
-            {portalData.academicResults.map((res) => (
-              <div
-                key={res.id}
-                className="glass-surface rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1">
-                  <div className="text-xs text-blue-800 font-mono-tabular font-semibold">
-                    {res.academicYear} {res.isCurrent ? '· Featured Current' : ''}
-                  </div>
-                  <h3 className="font-display text-xl font-semibold text-slate-950">
-                    Overall {res.overallPassPercentage}% · {res.distinctionCount} Distinctions
-                  </h3>
-                  <p className="text-xs text-slate-600 font-mono-tabular">
-                    Science {res.sciencePassPercentage}% · Commerce {res.commercePassPercentage}% · Arts{' '}
-                    {res.artsPassPercentage}%
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingAcademicId(res.id);
-                      setAcademicForm({
-                        academicYear: res.academicYear,
-                        overallPassPercentage: res.overallPassPercentage,
-                        sciencePassPercentage: res.sciencePassPercentage,
-                        commercePassPercentage: res.commercePassPercentage,
-                        artsPassPercentage: res.artsPassPercentage,
-                        distinctionCount: res.distinctionCount,
-                        topScoreSummary: res.topScoreSummary,
-                        achievementsNote: res.achievementsNote,
-                        isCurrent: res.isCurrent,
-                      });
-                    }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        title: 'Delete Academic Record',
-                        message: `Delete performance data for ${res.academicYear}?`,
-                        onConfirm: async () => {
-                          await deleteAcademicResult(res.id);
-                          await onRefreshData(true, true);
-                          showToast('success', 'Academic record deleted.');
-                        },
-                      })
-                    }
-                    className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-medium text-red-700"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* EVENTS MANAGEMENT TAB */}
-      {activeTab === 'events' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-5 space-y-6">
-            <form
-              onSubmit={submitEvent}
-              className="glass-surface-strong rounded-3xl p-6 space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-2xl font-semibold text-slate-950">
-                  {editingEventId ? 'Edit College Event' : 'Add College Event'}
-                </h2>
-                {editingEventId && (
-                  <button
-                    type="button"
-                    onClick={() => setEditingEventId(null)}
-                    className="text-xs text-slate-500"
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Event Title *</label>
-                <input
-                  type="text"
-                  required
+                  placeholder="e.g., Annual Day 2026"
                   value={eventForm.title}
                   onChange={(e) => setEventForm((p) => ({ ...p, title: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
                 />
               </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Category *</label>
-                  <select
-                    value={eventForm.category}
-                    onChange={(e) => setEventForm((p) => ({ ...p, category: e.target.value }))}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                  >
-                    {availableCategories.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Date *</label>
-                  <input
-                    type="date"
-                    required
-                    value={eventForm.eventDate}
-                    onChange={(e) => setEventForm((p) => ({ ...p, eventDate: e.target.value }))}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                  />
-                </div>
-              </div>
-
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Description *
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  value={eventForm.description}
-                  onChange={(e) => setEventForm((p) => ({ ...p, description: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-
-              <AdminImageField
-                label="Cover Image"
-                value={eventForm.coverImageUrl}
-                onChange={(url) => setEventForm((p) => ({ ...p, coverImageUrl: url }))}
-                cloudName={collegeForm.cloudinaryCloudName}
-                uploadPreset={collegeForm.cloudinaryUploadPreset}
-                fallbackType="event"
-                previewName={eventForm.title || 'Event'}
-                onErrorToast={(msg) => showToast('error', msg)}
-              />
-
-              <div className="space-y-3 pt-2 border-t border-slate-200/70">
-                <AdminImageField
-                  label="Add Photo to Live Gallery (Upload or Pick Preset)"
-                  value={galleryPhotoDraft}
-                  onChange={(url) => setGalleryPhotoDraft(url)}
-                  cloudName={collegeForm.cloudinaryCloudName}
-                  uploadPreset={collegeForm.cloudinaryUploadPreset}
-                  fallbackType="event"
-                  previewName="Gallery Photo"
-                  onErrorToast={(msg) => showToast('error', msg)}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const trimmed = galleryPhotoDraft.trim();
-                    if (!trimmed) {
-                      showToast('error', 'Upload, paste, or select a photo before adding.');
-                      return;
-                    }
-                    const current = eventForm.galleryUrlsText
-                      .split('\n')
-                      .map((s) => s.trim())
-                      .filter(Boolean);
-                    if (current.length >= 20) {
-                      showToast('error', 'Maximum 20 gallery photos per event.');
-                      return;
-                    }
-                    if (!current.includes(trimmed)) {
-                      setEventForm((p) => ({
-                        ...p,
-                        galleryUrlsText: [...current, trimmed].join('\n'),
-                      }));
-                    }
-                    setGalleryPhotoDraft('');
-                    showToast('success', 'Photo added to event gallery list. Save Event to publish.');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-xs font-semibold text-blue-900 transition-colors"
+                <label className="block text-xs font-medium text-slate-700 mb-1">Category *</label>
+                <select
+                  value={eventForm.category}
+                  onChange={(e) => setEventForm((p) => ({ ...p, category: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Photo to Gallery List
-                </button>
-
-                {/* Visual Thumbnail Strip of Added Gallery Photos */}
-                {(() => {
-                  const urls = eventForm.galleryUrlsText
-                    .split('\n')
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  if (urls.length === 0) return null;
-                  return (
-                    <div className="space-y-1.5">
-                      <p className="text-[11px] font-medium text-slate-600">
-                        Gallery Photos ({urls.length}/20)
-                      </p>
-                      <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
-                        {urls.map((url, idx) => (
-                          <div
-                            key={`${url}-${idx}`}
-                            className="relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100 group"
-                          >
-                            <img
-                              src={url}
-                              alt={`Gallery ${idx + 1}`}
-                              className="w-full h-full object-cover"
-                            />
-                            <button
-                              type="button"
-                              aria-label={`Remove gallery photo ${idx + 1}`}
-                              onClick={() => {
-                                const next = urls.filter((_, i) => i !== idx);
-                                setEventForm((p) => ({ ...p, galleryUrlsText: next.join('\n') }));
-                              }}
-                              className="absolute top-1 right-1 w-5 h-5 rounded-full bg-slate-950/75 text-white flex items-center justify-center hover:bg-red-600 transition-colors"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                <details className="text-xs text-slate-500">
-                  <summary className="cursor-pointer hover:text-slate-800 font-medium">
-                    Edit gallery URLs as text (optional)
-                  </summary>
-                  <textarea
-                    rows={3}
-                    value={eventForm.galleryUrlsText}
-                    onChange={(e) =>
-                      setEventForm((p) => ({ ...p, galleryUrlsText: e.target.value }))
-                    }
-                    placeholder="https://... (one URL per line)"
-                    className="mt-2 w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm text-slate-900"
-                  />
-                </details>
+                  {availableCategories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
               </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={eventForm.eventDate}
+                  onChange={(e) => setEventForm((p) => ({ ...p, eventDate: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
+                />
+              </div>
+            </div>
 
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Short Description *
+              </label>
+              <textarea
+                rows={2}
+                required
+                placeholder="Write a brief description of this school event..."
+                value={eventForm.description}
+                onChange={(e) => setEventForm((p) => ({ ...p, description: e.target.value }))}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
+              />
+            </div>
+
+            <AdminMultiImageField
+              label="Event Photos (Upload 7–8 Photos · First photo is Cover)"
+              helperText="Select multiple photos at once. Each uploaded photo shows a Delete button right below."
+              values={eventForm.galleryUrlsText
+                .split('\n')
+                .map((s) => s.trim())
+                .filter(Boolean)}
+              onChange={(urls) =>
+                setEventForm((p) => ({
+                  ...p,
+                  galleryUrlsText: urls.join('\n'),
+                  coverImageUrl: urls[0] || '',
+                }))
+              }
+              onRequestRemove={(idx) => {
+                const currentUrls = eventForm.galleryUrlsText
+                  .split('\n')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                setConfirmState({
+                  title: 'Are you sure?',
+                  message: `Are you sure you want to remove Event Photo #${idx + 1}? Click Save/Update Event to commit removal to Database & Cloud.`,
+                  onConfirm: async () => {
+                    const next = currentUrls.filter((_, i) => i !== idx);
+                    setEventForm((p) => ({
+                      ...p,
+                      galleryUrlsText: next.join('\n'),
+                      coverImageUrl: next[0] || '',
+                    }));
+                  },
+                });
+              }}
+              maxImages={20}
+              recommendedLabel="7–8 photos recommended"
+              cloudName={collegeForm.cloudinaryCloudName}
+              uploadPreset={collegeForm.cloudinaryUploadPreset}
+              fallbackType="event"
+              onErrorToast={(msg) => showError(msg)}
+              onSuccessToast={(msg) => showToast('success', msg)}
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <button
                 type="submit"
                 disabled={busyAction === 'event'}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900 transition-colors"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-blue-800 text-white text-sm font-semibold hover:bg-blue-900 transition-colors"
               >
                 <Save className="w-4 h-4" />
-                {busyAction === 'event' ? 'Saving...' : 'Save Event'}
+                {busyAction === 'event' ? 'Saving...' : editingEventId ? 'Update Event' : 'Save Event'}
               </button>
-            </form>
+              <button
+                type="button"
+                onClick={() => setActiveTab('videos')}
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-800 hover:text-blue-950"
+              >
+                Next: 4. Videos
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </form>
 
-            {/* Create Custom Event Category */}
-            <div className="glass-surface rounded-3xl p-6 space-y-4">
-              <h3 className="font-display text-xl font-semibold text-slate-950">
-                Create Event Category
-              </h3>
-              <div className="flex gap-2">
+          {/* Uploaded Events Directly Below */}
+          <div className="space-y-3">
+            <h3 className="font-display text-xl font-semibold text-slate-950">
+              Uploaded Events ({portalData.events.length})
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {portalData.events.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="glass-surface rounded-2xl overflow-hidden border border-white flex flex-col"
+                >
+                  <div className="relative aspect-[16/10] bg-slate-100">
+                    <img
+                      src={ev.coverImageUrl || ev.galleryImages[0] || ''}
+                      alt={ev.title}
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute top-2 left-2 px-2.5 py-0.5 rounded-full bg-slate-900/75 text-white text-[10px] font-medium">
+                      {ev.category}
+                    </span>
+                    {ev.isSample && (
+                      <span className="absolute top-2 right-2 px-2 py-0.5 rounded bg-amber-100/95 text-amber-900 text-[9px] font-semibold uppercase tracking-wide">
+                        Demo
+                      </span>
+                    )}
+                    <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-white/92 text-slate-900 font-mono-tabular text-[10px] font-semibold">
+                      {ev.galleryImages.length} photos
+                    </span>
+                  </div>
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] font-mono-tabular text-slate-500">{ev.eventDate}</p>
+                      <h4 className="font-display text-lg font-semibold text-slate-950 line-clamp-1">
+                        {ev.title}
+                      </h4>
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200/70">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingEventId(ev.id);
+                          setEventForm({
+                            title: ev.title,
+                            category: ev.category,
+                            eventDate: ev.eventDate,
+                            description: ev.description,
+                            coverImageUrl: ev.coverImageUrl ?? '',
+                            galleryUrlsText: ev.galleryImages.join('\n'),
+                          });
+                          eventFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-blue-800"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            title: 'Are you sure?',
+                            message: `Are you sure you want to delete "${ev.title}" and all its photos from Database & Cloud?`,
+                            onConfirm: async () => {
+                              await deleteWithDemoHandling(
+                                'events',
+                                ev.id,
+                                () => deleteEvent(ev.id),
+                                'Event deleted from Database & Cloud.'
+                              );
+                            },
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <details className="glass-surface rounded-2xl p-5">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-800 select-none">
+              Manage Custom Event Categories (Optional)
+            </summary>
+            <div className="pt-4 space-y-3">
+              <div className="flex gap-2 max-w-md">
                 <input
                   type="text"
-                  placeholder="e.g. Science Symposium"
+                  placeholder="e.g. Annual Exhibition"
                   value={newCategoryName}
                   onChange={(e) => setNewCategoryName(e.target.value)}
                   className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
@@ -1806,7 +1960,7 @@ export function AdminDashboard({
                 </button>
               </div>
               {portalData.eventCategories.length > 0 && (
-                <div className="flex flex-wrap gap-2 pt-1">
+                <div className="flex flex-wrap gap-2">
                   {portalData.eventCategories.map((cat) => (
                     <div
                       key={cat.id}
@@ -1817,17 +1971,20 @@ export function AdminDashboard({
                         type="button"
                         onClick={() =>
                           setConfirmState({
-                            title: 'Delete Event Category',
-                            message: `Remove category "${cat.name}"?`,
+                            title: 'Are you sure?',
+                            message: `Are you sure you want to delete category "${cat.name}"?`,
                             onConfirm: async () => {
-                              await deleteEventCategory(cat.id);
-                              await onRefreshData(true, true);
-                              showToast('success', 'Category deleted.');
+                              await deleteWithDemoHandling(
+                                'eventCategories',
+                                cat.id,
+                                () => deleteEventCategory(cat.id),
+                                'Category deleted permanently from Firestore.'
+                              );
                             },
                           })
                         }
                         aria-label={`Delete ${cat.name}`}
-                        className="text-slate-400 hover:text-red-600"
+                        className="text-red-500 hover:text-red-700 font-bold"
                       >
                         ×
                       </button>
@@ -1836,74 +1993,21 @@ export function AdminDashboard({
                 </div>
               )}
             </div>
-          </div>
-
-          <div className="lg:col-span-7 space-y-3">
-            {portalData.events.map((ev) => (
-              <div
-                key={ev.id}
-                className="glass-surface rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1">
-                  <div className="text-xs text-slate-500">
-                    <span className="text-blue-800 font-medium">{ev.category}</span> ·{' '}
-                    <span className="font-mono-tabular">{ev.eventDate}</span> ·{' '}
-                    {ev.galleryImages.length} photos
-                  </div>
-                  <h3 className="font-display text-xl font-semibold text-slate-950">{ev.title}</h3>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingEventId(ev.id);
-                      setEventForm({
-                        title: ev.title,
-                        category: ev.category,
-                        eventDate: ev.eventDate,
-                        description: ev.description,
-                        coverImageUrl: ev.coverImageUrl ?? '',
-                        galleryUrlsText: ev.galleryImages.join('\n'),
-                      });
-                    }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        title: 'Delete Event',
-                        message: `Remove "${ev.title}" from the event gallery?`,
-                        onConfirm: async () => {
-                          await deleteEvent(ev.id);
-                          await onRefreshData(true, true);
-                          showToast('success', 'Event deleted.');
-                        },
-                      })
-                    }
-                    className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-medium text-red-700"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+          </details>
         </div>
       )}
 
-      {/* SPORTS MANAGEMENT TAB */}
+      {/* STEP 6: SPORTS MANAGEMENT TAB */}
       {activeTab === 'sports' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div className="space-y-8">
           <form
+            ref={sportFormRef}
             onSubmit={submitSport}
-            className="lg:col-span-5 glass-surface-strong rounded-3xl p-6 space-y-4"
+            className="glass-surface-strong rounded-3xl p-5 sm:p-7 space-y-4 scroll-mt-24"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-2xl font-semibold text-slate-950">
-                {editingSportId ? 'Edit Sports Honor' : 'Add Sports Achievement'}
+                {editingSportId ? 'Edit Sports Champion' : 'Add Sports Champion'}
               </h2>
               {editingSportId && (
                 <button
@@ -1916,36 +2020,54 @@ export function AdminDashboard({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Sport Category *
+                  Select Sport *
                 </label>
+                <select
+                  value={SPORT_OPTIONS.includes(sportForm.category) ? sportForm.category : 'Custom'}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'Custom') {
+                      setSportForm((p) => ({
+                        ...p,
+                        category: SPORT_OPTIONS.includes(p.category) ? '' : p.category,
+                      }));
+                    } else {
+                      setSportForm((p) => ({ ...p, category: val }));
+                    }
+                  }}
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                >
+                  {SPORT_OPTIONS.map((sport) => (
+                    <option key={sport} value={sport}>
+                      {sport}
+                    </option>
+                  ))}
+                  <option value="Custom">Other Sport...</option>
+                </select>
+                {!SPORT_OPTIONS.includes(sportForm.category) && (
+                  <input
+                    type="text"
+                    required
+                    placeholder="Enter custom sport name"
+                    value={sportForm.category}
+                    onChange={(e) => setSportForm((p) => ({ ...p, category: e.target.value }))}
+                    className="mt-2 w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  />
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Year *</label>
                 <input
                   type="text"
                   required
-                  value={sportForm.category}
-                  onChange={(e) => setSportForm((p) => ({ ...p, category: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  placeholder="2026"
+                  value={sportForm.year}
+                  onChange={(e) => setSportForm((p) => ({ ...p, year: e.target.value }))}
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-mono-tabular"
                 />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Level *</label>
-                <select
-                  value={sportForm.level}
-                  onChange={(e) =>
-                    setSportForm((p) => ({ ...p, level: e.target.value as SportLevel }))
-                  }
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                >
-                  {(['District', 'State', 'National', 'Inter-Collegiate'] as SportLevel[]).map(
-                    (lvl) => (
-                      <option key={lvl} value={lvl}>
-                        {lvl}
-                      </option>
-                    )
-                  )}
-                </select>
               </div>
             </div>
 
@@ -1956,6 +2078,7 @@ export function AdminDashboard({
               <input
                 type="text"
                 required
+                placeholder="e.g., Kabir Sengupta"
                 value={sportForm.playerName}
                 onChange={(e) => setSportForm((p) => ({ ...p, playerName: e.target.value }))}
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
@@ -1964,22 +2087,21 @@ export function AdminDashboard({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Competition Name *
+                Course / Class *
               </label>
               <input
                 type="text"
                 required
-                value={sportForm.competitionName}
-                onChange={(e) =>
-                  setSportForm((p) => ({ ...p, competitionName: e.target.value }))
-                }
+                placeholder="e.g., Class 10 · SSLC High School"
+                value={sportForm.course}
+                onChange={(e) => setSportForm((p) => ({ ...p, course: e.target.value }))}
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
               />
             </div>
 
             <div className="space-y-2">
               <label className="block text-xs font-medium text-slate-700">
-                Championship Placement Quick Select
+                Podium Position
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {[
@@ -2005,49 +2127,8 @@ export function AdminDashboard({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Rank / Medal *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. 1st Place · Gold Medal"
-                  value={sportForm.rank}
-                  onChange={(e) => setSportForm((p) => ({ ...p, rank: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Year *</label>
-                <input
-                  type="text"
-                  required
-                  value={sportForm.year}
-                  onChange={(e) => setSportForm((p) => ({ ...p, year: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Verified Accomplishment Details *
-              </label>
-              <textarea
-                rows={3}
-                required
-                value={sportForm.verifiedDetails}
-                onChange={(e) =>
-                  setSportForm((p) => ({ ...p, verifiedDetails: e.target.value }))
-                }
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-            </div>
-
             <AdminImageField
-              label="Champion Portrait / Upload Photo (1st, 2nd, 3rd & Rankings)"
+              label="Player / Team Photo *"
               value={sportForm.playerPhotoUrl}
               onChange={(url) =>
                 setSportForm((p) => ({ ...p, playerPhotoUrl: url, awardPhotoUrl: url }))
@@ -2056,7 +2137,7 @@ export function AdminDashboard({
               uploadPreset={collegeForm.cloudinaryUploadPreset}
               fallbackType="sport"
               previewName={sportForm.playerName || 'Champion'}
-              onErrorToast={(msg) => showToast('error', msg)}
+              onErrorToast={(msg) => showError(msg)}
             />
 
             <button
@@ -2065,288 +2146,138 @@ export function AdminDashboard({
               className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900 transition-colors"
             >
               <Save className="w-4 h-4" />
-              {busyAction === 'sport' ? 'Saving...' : 'Save Sports Achievement'}
+              {busyAction === 'sport' ? 'Saving...' : 'Save Sports Record'}
             </button>
           </form>
 
-          <div className="lg:col-span-7 space-y-3">
-            {portalData.sports.map((sp) => (
-              <div
-                key={sp.id}
-                className="glass-surface rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1">
-                  <div className="text-xs text-slate-500">
-                    <span className="text-blue-800 font-medium">{sp.category}</span> · {sp.level} ·{' '}
-                    <span className="font-mono-tabular">{sp.year}</span>
-                  </div>
-                  <h3 className="font-display text-xl font-semibold text-slate-950">
-                    {sp.playerName} — {sp.rank}
-                  </h3>
-                  <p className="text-xs text-slate-600">{sp.competitionName}</p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingSportId(sp.id);
-                      setSportForm({
-                        category: sp.category,
-                        playerName: sp.playerName,
-                        competitionName: sp.competitionName,
-                        level: sp.level,
-                        rank: sp.rank,
-                        year: sp.year,
-                        playerPhotoUrl: sp.playerPhotoUrl ?? '',
-                        awardPhotoUrl: sp.awardPhotoUrl ?? '',
-                        verifiedDetails: sp.verifiedDetails,
-                      });
-                    }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        title: 'Delete Sports Honor',
-                        message: `Remove sports record for ${sp.playerName}?`,
-                        onConfirm: async () => {
-                          await deleteSport(sp.id);
-                          await onRefreshData(true, true);
-                          showToast('success', 'Sports achievement deleted.');
-                        },
-                      })
-                    }
-                    className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-medium text-red-700"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* STUDENTS BATCH MEMORIES TAB */}
-      {activeTab === 'students' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <form
-            onSubmit={submitStudent}
-            className="lg:col-span-5 glass-surface-strong rounded-3xl p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-2xl font-semibold text-slate-950">
-                {editingStudentId ? 'Edit Student Memory' : 'Add Student Memory'}
-              </h2>
-              {editingStudentId && (
-                <button
-                  type="button"
-                  onClick={() => setEditingStudentId(null)}
-                  className="text-xs text-slate-500"
+          <div className="space-y-3">
+            <h3 className="font-display text-xl font-semibold text-slate-950">
+              Uploaded Sports Honors ({portalData.sports.length})
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {portalData.sports.map((sp) => (
+                <div
+                  key={sp.id}
+                  className="glass-surface rounded-2xl p-4 flex items-center gap-4 border border-white"
                 >
-                  Cancel
-                </button>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Student Full Name *
-              </label>
-              <input
-                type="text"
-                required
-                value={studentForm.fullName}
-                onChange={(e) => setStudentForm((p) => ({ ...p, fullName: e.target.value }))}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Batch Year *</label>
-                <input
-                  type="text"
-                  required
-                  value={studentForm.batchYear}
-                  onChange={(e) => setStudentForm((p) => ({ ...p, batchYear: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Stream *</label>
-                <input
-                  type="text"
-                  required
-                  value={studentForm.stream}
-                  onChange={(e) => setStudentForm((p) => ({ ...p, stream: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Individual Motivational Message *
-              </label>
-              <textarea
-                rows={3}
-                required
-                value={studentForm.motivationalMessage}
-                onChange={(e) =>
-                  setStudentForm((p) => ({ ...p, motivationalMessage: e.target.value }))
-                }
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-            </div>
-
-            {/* Multiple Quote Font Style Picker with Live Typography Previews */}
-            <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
-                <Type className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
-                <span>Story Quote Font Style</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {STORY_QUOTE_FONTS.map((fontKey) => {
-                  const meta = STORY_FONT_META[fontKey];
-                  const selected = studentForm.quoteFontStyle === fontKey;
-                  return (
-                    <button
-                      key={fontKey}
-                      type="button"
-                      onClick={() =>
-                        setStudentForm((p) => ({ ...p, quoteFontStyle: fontKey }))
-                      }
-                      className={`text-left p-2.5 rounded-xl border transition-all ${
-                        selected
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-                          : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300'
-                      }`}
-                    >
-                      <p className="text-[11px] font-semibold tracking-wide">{meta.label}</p>
-                      <p
-                        className={`mt-1 text-sm leading-snug truncate ${meta.fontClass} ${
-                          selected ? 'text-white/90' : 'text-slate-600'
-                        }`}
+                  <img
+                    src={sp.playerPhotoUrl || sp.awardPhotoUrl || ''}
+                    alt={sp.playerName}
+                    className="w-16 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0"
+                  />
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    <div className="flex items-center flex-wrap gap-1.5 text-[11px] text-slate-500">
+                      <span className="text-blue-800 font-semibold">{sp.category}</span>
+                      {sp.course ? ` · ${sp.course}` : ''} ·{' '}
+                      <span className="font-mono-tabular">{sp.year}</span>
+                      {sp.isSample && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-semibold uppercase tracking-wide">
+                          Demo
+                        </span>
+                      )}
+                    </div>
+                    <h4 className="font-display text-lg font-semibold text-slate-950 truncate">
+                      {sp.playerName}
+                    </h4>
+                    <p className="text-xs text-slate-600">{sp.rank}</p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSportId(sp.id);
+                          setSportForm({
+                            category: sp.category,
+                            playerName: sp.playerName,
+                            competitionName: sp.competitionName,
+                            level: sp.level,
+                            rank: sp.rank,
+                            year: sp.year,
+                            course: sp.course ?? '',
+                            playerPhotoUrl: sp.playerPhotoUrl ?? '',
+                            awardPhotoUrl: sp.awardPhotoUrl ?? '',
+                            verifiedDetails: sp.verifiedDetails,
+                          });
+                          sportFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
                       >
-                        {studentForm.motivationalMessage.trim().slice(0, 26) || meta.sample.slice(0, 26)}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <AdminImageField
-              label="Student Circular Portrait"
-              value={studentForm.photoUrl}
-              onChange={(url) => setStudentForm((p) => ({ ...p, photoUrl: url }))}
-              cloudName={collegeForm.cloudinaryCloudName}
-              uploadPreset={collegeForm.cloudinaryUploadPreset}
-              fallbackType="student"
-              previewName={studentForm.fullName || 'Student'}
-              onErrorToast={(msg) => showToast('error', msg)}
-            />
-
-            <label className="flex items-start gap-2.5 text-xs text-slate-700 bg-blue-50/70 border border-blue-100 rounded-xl p-3">
-              <input
-                type="checkbox"
-                checked={studentForm.consentConfirmed}
-                onChange={(e) =>
-                  setStudentForm((p) => ({ ...p, consentConfirmed: e.target.checked }))
-                }
-                className="mt-0.5"
-              />
-              <span>
-                I confirm verified student/guardian permission has been obtained to publish this photograph and message.
-              </span>
-            </label>
-
-            <button
-              type="submit"
-              disabled={busyAction === 'student'}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900 transition-colors"
-            >
-              <Save className="w-4 h-4" />
-              {busyAction === 'student' ? 'Saving...' : 'Save Student Profile'}
-            </button>
-          </form>
-
-          <div className="lg:col-span-7 space-y-3">
-            {portalData.students.map((st) => (
-              <div
-                key={st.id}
-                className="glass-surface rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 font-mono-tabular">
-                    <span>Batch {st.batchYear}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{st.stream}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-blue-800 font-sans font-medium">
-                      {STORY_FONT_META[st.quoteFontStyle ?? 'auto'].label}
-                    </span>
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            title: 'Are you sure?',
+                            message: `Are you sure you want to delete the sports record for ${sp.playerName} from Database & Cloud?`,
+                            onConfirm: async () => {
+                              await deleteWithDemoHandling(
+                                'sports',
+                                sp.id,
+                                () => deleteSport(sp.id),
+                                'Sports achievement deleted from Database & Cloud.'
+                              );
+                            },
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-red-200 bg-red-50 text-xs font-semibold text-red-700"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    </div>
                   </div>
-                  <h3 className="font-display text-xl font-semibold text-slate-950">
-                    {st.fullName}
-                  </h3>
-                  <p className="text-xs text-slate-600 line-clamp-2">
-                    “{st.motivationalMessage}”
-                  </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingStudentId(st.id);
-                      setStudentForm({
-                        fullName: st.fullName,
-                        batchYear: st.batchYear,
-                        stream: st.stream,
-                        motivationalMessage: st.motivationalMessage,
-                        quoteFontStyle: st.quoteFontStyle ?? 'auto',
-                        photoUrl: st.photoUrl ?? '',
-                        consentConfirmed: st.consentConfirmed,
-                      });
-                    }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        title: 'Delete Student Memory',
-                        message: `Remove batch memory for ${st.fullName}?`,
-                        onConfirm: async () => {
-                          await deleteStudent(st.id);
-                          await onRefreshData(true, true);
-                          showToast('success', 'Student memory deleted.');
-                        },
-                      })
-                    }
-                    className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-medium text-red-700"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      {/* TIMELINE MANAGEMENT TAB */}
+      {/* SCHOOL EVENT VIDEOS TAB */}
+      {activeTab === 'videos' && (
+        <AdminVideosTab
+          videos={portalData.videos}
+          cloudName={collegeForm.cloudinaryCloudName}
+          uploadPreset={collegeForm.cloudinaryUploadPreset}
+          onSave={async (item, isNew) => {
+            const existing = portalData.videos.find((v) => v.id === item.id);
+            await upsertVideo(item, isNew);
+            if (existing) {
+              await cleanupReplacedCloudinaryUrls(
+                [existing.videoUrl, existing.thumbnailUrl ?? ''],
+                [item.videoUrl, item.thumbnailUrl ?? '']
+              );
+            }
+            await onRefreshData(true, true);
+            showToast('success', 'Event video saved securely.');
+          }}
+          onDelete={(id) =>
+            setConfirmState({
+              title: 'Are you sure?',
+              message: 'Are you sure you want to delete this school event video from both Database & Cloud?',
+              onConfirm: async () => {
+                await deleteWithDemoHandling(
+                  'videos',
+                  id,
+                  () => deleteVideo(id),
+                  'Event video deleted from Database & Cloud.'
+                );
+              },
+            })
+          }
+          onErrorToast={(msg) => showError(msg)}
+          onSuccessToast={(msg) => showToast('success', msg)}
+        />
+      )}
+
+      {/* STEP 7: HISTORY / TIMELINE MANAGEMENT TAB */}
       {activeTab === 'timeline' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div className="space-y-8">
           <form
+            ref={timelineFormRef}
             onSubmit={submitTimeline}
-            className="lg:col-span-5 glass-surface-strong rounded-3xl p-6 space-y-4"
+            className="glass-surface-strong rounded-3xl p-5 sm:p-7 space-y-4 scroll-mt-24"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-2xl font-semibold text-slate-950">
@@ -2444,57 +2375,79 @@ export function AdminDashboard({
             </button>
           </form>
 
-          <div className="lg:col-span-7 space-y-3">
-            {portalData.timeline.map((tl) => (
-              <div
-                key={tl.id}
-                className="glass-surface rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1">
-                  <div className="text-xs text-slate-500">
-                    <span className="font-mono-tabular font-semibold text-blue-800">{tl.year}</span>{' '}
-                    · {tl.category}
+          <div className="space-y-3">
+            <h3 className="font-display text-xl font-semibold text-slate-950">
+              Uploaded School History ({portalData.timeline.length})
+            </h3>
+            <div className="space-y-3">
+              {sortTimelineChronological(portalData.timeline).map((tl, idx) => {
+                const ord = idx === 0 ? '1st' : idx === 1 ? '2nd' : idx === 2 ? '3rd' : `${idx + 1}th`;
+                return (
+                <div
+                  key={tl.id}
+                  className="glass-surface rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-white"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 text-blue-900 font-mono-tabular font-semibold border border-blue-100">
+                        {ord}
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-blue-800">{tl.year}</span>
+                      <span>· {tl.category}</span>
+                      {tl.isSample && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-semibold uppercase tracking-wide">
+                          Demo
+                        </span>
+                      )}
+                    </div>
+                    <h4 className="font-display text-xl font-semibold text-slate-950">{tl.title}</h4>
+                    <p className="text-xs text-slate-600 line-clamp-2">{tl.description}</p>
                   </div>
-                  <h3 className="font-display text-xl font-semibold text-slate-950">{tl.title}</h3>
-                  <p className="text-xs text-slate-600 line-clamp-2">{tl.description}</p>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTimelineId(tl.id);
+                        setTimelineForm({
+                          year: tl.year,
+                          title: tl.title,
+                          category: tl.category,
+                          description: tl.description,
+                          sortYear: tl.sortYear,
+                        });
+                        timelineFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          title: 'Are you sure?',
+                          message: `Are you sure you want to delete milestone "${tl.title}" (${tl.year}) permanently from Firestore?`,
+                          onConfirm: async () => {
+                            await deleteWithDemoHandling(
+                              'timeline',
+                              tl.id,
+                              () => deleteTimeline(tl.id),
+                              'Timeline milestone deleted permanently from Firestore.'
+                            );
+                          },
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-semibold text-red-700"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingTimelineId(tl.id);
-                      setTimelineForm({
-                        year: tl.year,
-                        title: tl.title,
-                        category: tl.category,
-                        description: tl.description,
-                        sortYear: tl.sortYear,
-                      });
-                    }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        title: 'Delete Milestone',
-                        message: `Remove "${tl.title}" (${tl.year}) from timeline?`,
-                        onConfirm: async () => {
-                          await deleteTimeline(tl.id);
-                          await onRefreshData(true, true);
-                          showToast('success', 'Timeline milestone deleted.');
-                        },
-                      })
-                    }
-                    className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-medium text-red-700"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -2621,43 +2574,30 @@ export function AdminDashboard({
             />
           </div>
 
-          <AdminImageField
-            label="Hero Campus Photograph"
-            value={collegeForm.heroImageUrl ?? ''}
-            onChange={(url) => setCollegeForm((p) => ({ ...p, heroImageUrl: url }))}
-            cloudName={collegeForm.cloudinaryCloudName}
-            uploadPreset={collegeForm.cloudinaryUploadPreset}
-            fallbackType="campus"
-            previewName={collegeForm.name}
-            onErrorToast={(msg) => showToast('error', msg)}
-          />
-
-          <div className="pt-4 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Cloudinary Cloud Name (Optional for direct file upload)
-              </label>
-              <input
-                type="text"
-                value={collegeForm.cloudinaryCloudName ?? ''}
-                onChange={(e) =>
-                  setCollegeForm((p) => ({ ...p, cloudinaryCloudName: e.target.value }))
-                }
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Cloudinary Unsigned Upload Preset
-              </label>
-              <input
-                type="text"
-                value={collegeForm.cloudinaryUploadPreset ?? ''}
-                onChange={(e) =>
-                  setCollegeForm((p) => ({ ...p, cloudinaryUploadPreset: e.target.value }))
-                }
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-              />
+          <div className="pt-4 border-t border-slate-200/80">
+            <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/70 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-emerald-950 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                  {serverCloudinaryReady
+                    ? 'Secure Cloud Media Storage · Active'
+                    : 'Cloud Media Storage Managed on Server'}
+                </p>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  All photos &amp; videos upload through server-side security and are automatically deleted from both Database &amp; Cloud when removed.
+                </p>
+              </div>
+              {!serverCloudinaryReady && (
+                <button
+                  type="button"
+                  onClick={() => setShowStorageSetup(true)}
+                  data-testid="settings-setup-storage-btn"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 transition-colors shrink-0"
+                >
+                  <CloudUpload className="w-3.5 h-3.5" />
+                  Check Setup
+                </button>
+              )}
             </div>
           </div>
 
@@ -2682,6 +2622,33 @@ export function AdminDashboard({
           </button>
         </form>
       )}
+
+      {/* Circular Staff Portrait Adjust & Crop Modal */}
+      <PortraitCropModal
+        open={Boolean(cropState)}
+        imageSrc={cropState?.src ?? null}
+        fileName={cropState?.fileName}
+        onClose={closeCropModal}
+        onApplyBlob={async (blob, filename) => {
+          const croppedFile = new File([blob], filename, { type: blob.type || 'image/webp' });
+          try {
+            const uploadedUrl = await uploadPortalImage(
+              croppedFile,
+              collegeForm.cloudinaryCloudName,
+              collegeForm.cloudinaryUploadPreset,
+              { maxDimension: 640 }
+            );
+            setFacultyForm((p) => ({ ...p, photoUrl: uploadedUrl }));
+            showToast('success', 'Cropped portrait uploaded successfully.');
+          } catch (err) {
+            showError(
+              err,
+              'Connect Google Admin to upload the cropped portrait to Firebase Storage.'
+            );
+            throw err;
+          }
+        }}
+      />
 
       {/* Confirmation Dialog */}
       <GlassModal
@@ -2709,10 +2676,7 @@ export function AdminDashboard({
                   try {
                     await fn();
                   } catch (err) {
-                    showToast(
-                      'error',
-                      err instanceof Error ? err.message : 'Action failed.'
-                    );
+                    showError(err, 'Action failed.');
                   }
                 }}
                 className="px-4 py-2 rounded-xl bg-red-600 text-white text-sm font-medium hover:bg-red-700"
@@ -2723,6 +2687,61 @@ export function AdminDashboard({
           </div>
         )}
       </GlassModal>
+
+      {/* Guided Storage Setup Modal (Cloudinary or Firebase Storage 404 fix) */}
+      <StorageSetupModal
+        open={showStorageSetup}
+        onClose={() => setShowStorageSetup(false)}
+        cloudName={collegeForm.cloudinaryCloudName ?? ''}
+        uploadPreset={collegeForm.cloudinaryUploadPreset ?? ''}
+        firebaseBucketExists={firebaseBucketExists}
+        serverCloudinaryReady={serverCloudinaryReady}
+        onRecheckServerCloudinary={async () => {
+          const ready = await checkServerCloudinaryStatus(true);
+          setServerCloudinaryReady(ready);
+          if (ready) {
+            showToast('success', 'Server Cloudinary secrets detected and ready!');
+            setShowStorageSetup(false);
+          } else {
+            showToast(
+              'error',
+              'Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY & CLOUDINARY_API_SECRET in AI Studio Settings → Secrets.'
+            );
+          }
+        }}
+        onSaveCloudinary={async (cn, preset) => {
+          const heroList = (collegeForm.heroImages ?? [])
+            .map((u) => u.trim())
+            .filter(Boolean)
+            .slice(0, 10);
+          const next: CollegeInfo = {
+            ...collegeForm,
+            heroImages: heroList,
+            heroImageUrl: heroList[0] ?? collegeForm.heroImageUrl ?? '',
+            establishedYear: Number(collegeForm.establishedYear),
+            cloudinaryCloudName: cn,
+            cloudinaryUploadPreset: preset,
+          };
+          const err = validateCollegeInfoInput(next);
+          if (err) {
+            throw new Error(err);
+          }
+          await saveCollegeInfo(next);
+          setCollegeForm(next);
+          await onRefreshData(adminStatus.isAdmin, true);
+          showToast('success', 'Fast Cloudinary uploads enabled!');
+        }}
+        onRecheckFirebaseStorage={async () => {
+          const exists = await checkFirebaseStorageBucket(true);
+          setFirebaseBucketExists(exists);
+          if (exists) {
+            showToast('success', 'Firebase Storage is enabled and ready!');
+            setShowStorageSetup(false);
+          } else {
+            showToast('error', 'Firebase Storage still returns 404 (not enabled yet).');
+          }
+        }}
+      />
     </div>
   );
 }

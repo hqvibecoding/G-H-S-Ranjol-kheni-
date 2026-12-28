@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Award, BookOpen, Calendar, GraduationCap, Image as ImageIcon } from 'lucide-react';
+import { optimizeCloudinaryUrl } from '../../utils/portalLogic';
 
 interface ThemePalette {
   bgFrom: string;
@@ -207,6 +208,7 @@ interface LazyImageProps {
   portraitTheme?: string;
   eager?: boolean;
   priority?: 'high' | 'auto' | 'low';
+  imgWidth?: number;
 }
 
 export function LazyImage({
@@ -219,10 +221,23 @@ export function LazyImage({
   portraitTheme = 'slate-lapis',
   eager = false,
   priority,
+  imgWidth,
 }: LazyImageProps) {
   const imgRef = React.useRef<HTMLImageElement | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
+
+  const defaultWidth =
+    fallbackType === 'faculty' || fallbackType === 'student'
+      ? 420
+      : fallbackType === 'campus'
+      ? 1440
+      : 840;
+  const resolvedSrc = optimizeCloudinaryUrl(src, {
+    width: imgWidth ?? defaultWidth,
+    crop: fallbackType === 'faculty' || fallbackType === 'student' ? 'thumb' : 'limit',
+    gravity: fallbackType === 'faculty' || fallbackType === 'student' ? 'face' : undefined,
+  });
 
   React.useLayoutEffect(() => {
     setErrored(false);
@@ -232,9 +247,9 @@ export function LazyImage({
     } else {
       setLoaded(false);
     }
-  }, [src]);
+  }, [resolvedSrc]);
 
-  const hasValidSrc = Boolean(src && src.trim().length > 0);
+  const hasValidSrc = Boolean(resolvedSrc && resolvedSrc.trim().length > 0);
 
   if (!hasValidSrc || errored) {
     if (fallbackType === 'faculty' || fallbackType === 'student') {
@@ -274,7 +289,7 @@ export function LazyImage({
       )}
       <img
         ref={imgRef}
-        src={src}
+        src={resolvedSrc}
         alt={alt}
         loading={eager ? 'eager' : 'lazy'}
         decoding="async"

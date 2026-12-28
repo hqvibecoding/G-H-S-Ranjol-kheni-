@@ -4,11 +4,13 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  Download,
   LayoutGrid,
   Maximize2,
   X,
 } from 'lucide-react';
 import type { CollegeEvent, EventCategory } from '../../types/portal';
+import { downloadMediaFile } from '../../utils/downloadMedia';
 import {
   DEFAULT_EVENT_CATEGORIES,
   filterEventsByCategory,
@@ -114,7 +116,7 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
   };
 
   return (
-    <section id="events" className="py-14 sm:py-20 scroll-mt-16 overflow-x-clip">
+    <section id="events" className="py-14 sm:py-20 scroll-mt-16 overflow-x-clip section-offscreen-perf">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
@@ -128,10 +130,10 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
               Campus Chronicles & Celebrations
             </p>
             <h2 className="font-display section-headline-single font-semibold text-slate-950">
-              Events & Memory Gallery
+              School Events &amp; Gallery
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              Click any individual photograph in the fanned memory flow to view it directly, or select See All on the left to browse every print in a structured gallery.
+              Tap any photograph to open it full screen and download in HD quality, or select See All to browse the full event album.
             </p>
           </div>
 
@@ -398,14 +400,31 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
                     Image {lightboxState.index + 1} of {lightboxState.images.length}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setLightboxState(null)}
-                  aria-label="Close photo viewer"
-                  className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="download-event-hd-btn"
+                    onClick={() =>
+                      downloadMediaFile(
+                        lightboxState.images[lightboxState.index],
+                        `${lightboxState.title}_${lightboxState.index + 1}`,
+                        'image'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-white/95 hover:bg-white text-slate-950 text-xs font-semibold shadow-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <Download className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                    <span className="hidden sm:inline">Download HD</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxState(null)}
+                    aria-label="Close photo viewer"
+                    className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
               <div className="relative aspect-[16/10] w-full rounded-2xl overflow-hidden bg-slate-900 border border-white/15 flex items-center justify-center">

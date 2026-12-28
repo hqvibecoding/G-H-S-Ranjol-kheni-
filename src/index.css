@@ -290,4 +290,22 @@
   contain: paint;
 }
 
+/* Defer paint/layout work for offscreen sections on low-end mobile devices */
+.section-offscreen-perf {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 560px;
+}
+
+/* Lighter blur on compact mobile GPUs so scrolling stays 60fps+ smoothly */
+@media (max-width: 639px) {
+  .glass-surface-strong {
+    backdrop-filter: blur(8px) saturate(135%);
+    -webkit-backdrop-filter: blur(8px) saturate(135%);
+  }
+  .glass-nav {
+    backdrop-filter: blur(8px) saturate(140%);
+    -webkit-backdrop-filter: blur(8px) saturate(140%);
+  }
+}
+
 

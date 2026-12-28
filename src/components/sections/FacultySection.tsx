@@ -6,14 +6,20 @@ import {
   BookOpen,
   Briefcase,
   CheckCircle2,
+  Download,
   GraduationCap,
 } from 'lucide-react';
-import type { FacultyMember, TeachingLevel } from '../../types/portal';
+import type { FacultyMember } from '../../types/portal';
+import { downloadMediaFile } from '../../utils/downloadMedia';
 import {
   FACULTY_PAGE_SIZE,
-  TEACHING_LEVELS,
+  STAFF_ROLES,
+  type StaffRoleOption,
   getFacultyAlignment,
   getPaginatedFaculty,
+  isSpecialStaffRole,
+  normalizeStaffRole,
+  sortFacultyByRoleOrder,
 } from '../../utils/portalLogic';
 import { GlassModal } from '../ui/GlassModal';
 import { LazyImage } from '../ui/LazyImage';
@@ -96,13 +102,53 @@ function FacultyRow({
               <LazyImage
                 src={member.photoUrl}
                 alt={member.fullName}
-                eager={index < 6}
+                eager={index < 2}
+                imgWidth={420}
                 fallbackType="faculty"
                 fallbackName={member.fullName}
                 portraitTheme={member.portraitTheme}
                 wrapperClassName="w-[88px] h-[88px] sm:w-40 sm:h-40 md:w-52 md:h-52 rounded-full overflow-hidden bg-slate-100 ring-1 ring-slate-200/60"
                 className="w-full h-full object-cover object-top"
               />
+
+              {/* Repeating Floating Pop-Up Badge on HR, Clerk & Peon Photos */}
+              {isSpecialStaffRole(member.teachingLevel) && (
+                <motion.span
+                  data-testid={`staff-role-badge-${member.teachingLevel.toLowerCase()}`}
+                  initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.85, y: 6 }}
+                  animate={
+                    prefersReducedMotion
+                      ? { opacity: 1, scale: 1, y: 0 }
+                      : {
+                          opacity: 1,
+                          scale: 1,
+                          y: [0, -6, 0],
+                        }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0.2 }
+                      : {
+                          opacity: { duration: 0.35 },
+                          scale: { duration: 0.35, ease: [0.16, 1, 0.3, 1] },
+                          y: {
+                            repeat: Infinity,
+                            duration: 2.6,
+                            ease: 'easeInOut',
+                          },
+                        }
+                  }
+                  className={`pointer-events-none absolute -bottom-1.5 sm:-bottom-2 left-1/2 -translate-x-1/2 z-20 px-2.5 sm:px-3.5 py-0.5 sm:py-1 rounded-full border text-[10px] sm:text-xs font-bold uppercase tracking-[0.12em] shadow-[0_10px_22px_-6px_rgba(15,23,42,0.3)] backdrop-blur-md whitespace-nowrap ${
+                    member.teachingLevel === 'HR'
+                      ? 'bg-blue-700/92 border-blue-200/80 text-white'
+                      : member.teachingLevel === 'Clerk'
+                      ? 'bg-indigo-700/92 border-indigo-200/80 text-white'
+                      : 'bg-emerald-700/92 border-emerald-200/80 text-white'
+                  }`}
+                >
+                  {member.teachingLevel}
+                </motion.span>
+              )}
             </div>
 
             {/* Soft Elliptical Grounded Contact Shadow positioned outside flow for exact midline alignment with details */}
@@ -195,7 +241,7 @@ function FacultyRow({
             {member.fullName}
           </h3>
           <p className="text-[11px] sm:text-xs font-medium text-blue-800 mt-0.5">
-            {member.teachingLevel}
+            {normalizeStaffRole(member.teachingLevel)}
           </p>
         </motion.div>
       </div>
@@ -205,9 +251,10 @@ function FacultyRow({
 
 export function FacultySection({ faculty, loading }: FacultySectionProps) {
   const prefersReducedMotion = useReducedMotion();
-  const [selectedLevel, setSelectedLevel] = useState<'All' | TeachingLevel>('All');
+  const [selectedLevel, setSelectedLevel] = useState<'All' | StaffRoleOption>('All');
   const [visibleCount, setVisibleCount] = useState<number>(FACULTY_PAGE_SIZE);
   const [activeFaculty, setActiveFaculty] = useState<FacultyMember | null>(null);
+  const [previewCertUrl, setPreviewCertUrl] = useState<string | null>(null);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280
   );
@@ -224,17 +271,19 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
   const desktopCenterOffset = Math.max(160, Math.round(containerInnerWidth / 2 - 128));
   const mobileCenterOffset = Math.max(48, Math.round(containerInnerWidth / 2 - 58));
 
+  const sortedFaculty = useMemo(() => sortFacultyByRoleOrder(faculty), [faculty]);
+
   const filteredFaculty = useMemo(() => {
-    if (selectedLevel === 'All') return faculty;
-    return faculty.filter((f) => f.teachingLevel === selectedLevel);
-  }, [faculty, selectedLevel]);
+    if (selectedLevel === 'All') return sortedFaculty;
+    return sortedFaculty.filter((f) => normalizeStaffRole(f.teachingLevel) === selectedLevel);
+  }, [sortedFaculty, selectedLevel]);
 
   const { visible, hasMore } = useMemo(
     () => getPaginatedFaculty(filteredFaculty, visibleCount),
     [filteredFaculty, visibleCount]
   );
 
-  const handleLevelChange = (level: 'All' | TeachingLevel) => {
+  const handleLevelChange = (level: 'All' | StaffRoleOption) => {
     setSelectedLevel(level);
     setVisibleCount(FACULTY_PAGE_SIZE);
   };
@@ -256,22 +305,23 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
         >
           <div className="max-w-2xl space-y-2.5 sm:space-y-3">
             <p className="text-[11px] sm:text-xs font-medium uppercase tracking-widest text-blue-800">
-              Distinguished Educators & Mentors
+              HR, Educators, Clerk &amp; Support Staff
             </p>
             <h2 className="font-display section-headline-single font-semibold text-slate-950">
-              Faculty Directory
+              Faculty &amp; Staff
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              The scholars and mentors shaping curiosity across Primary, Middle School, High School, Science, Commerce, and Arts.
+              Meet the dedicated HR leadership, High School educators, office clerk, and campus support staff guiding G H S High School every day.
             </p>
           </div>
 
           <div
             className="flex flex-nowrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 border border-slate-200/80 max-w-full w-fit overflow-x-auto hide-scrollbar"
             role="tablist"
-            aria-label="Filter faculty by teaching level"
+            aria-label="Filter staff by role"
+            data-testid="staff-role-filter"
           >
-            {(['All', ...TEACHING_LEVELS] as const).map((level) => {
+            {(['All', ...STAFF_ROLES] as const).map((level) => {
               const isSelected = selectedLevel === level;
               return (
                 <button
@@ -280,7 +330,7 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => handleLevelChange(level)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     isSelected
                       ? 'bg-white text-slate-950 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
@@ -297,7 +347,7 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
           <FacultySkeletonList />
         ) : visible.length === 0 ? (
           <div className="py-12 text-center text-slate-600">
-            No faculty profiles match the selected teaching level.
+            No staff profiles found in this category yet.
           </div>
         ) : (
           <div className="space-y-10 sm:space-y-20" data-testid="faculty-list">
@@ -338,28 +388,47 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
       {/* Faculty More Details Glassmorphism Modal */}
       <GlassModal
         open={Boolean(activeFaculty)}
-        onClose={() => setActiveFaculty(null)}
+        onClose={() => {
+          setPreviewCertUrl(null);
+          setActiveFaculty(null);
+        }}
         title={activeFaculty?.fullName ?? 'Faculty Details'}
         maxWidthClass="max-w-2xl"
       >
         {activeFaculty && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 pb-6 border-b border-slate-200/80">
-              <div className="p-1.5 rounded-full bg-gradient-to-br from-white via-blue-50 to-slate-200 border border-slate-200 shrink-0">
-                <LazyImage
-                  src={activeFaculty.photoUrl}
-                  alt={activeFaculty.fullName}
-                  fallbackType="faculty"
-                  fallbackName={activeFaculty.fullName}
-                  portraitTheme={activeFaculty.portraitTheme}
-                  wrapperClassName="w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden bg-slate-100"
-                  className="w-full h-full object-cover object-top"
-                />
+              <div className="flex flex-col items-center gap-2 shrink-0">
+                <div className="p-1.5 rounded-full bg-gradient-to-br from-white via-blue-50 to-slate-200 border border-slate-200">
+                  <LazyImage
+                    src={activeFaculty.photoUrl}
+                    alt={activeFaculty.fullName}
+                    fallbackType="faculty"
+                    fallbackName={activeFaculty.fullName}
+                    portraitTheme={activeFaculty.portraitTheme}
+                    wrapperClassName="w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden bg-slate-100"
+                    className="w-full h-full object-cover object-top"
+                  />
+                </div>
+                {activeFaculty.photoUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadMediaFile(activeFaculty.photoUrl!, activeFaculty.fullName, 'image')
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-800 hover:text-blue-950 cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" aria-hidden="true" />
+                    Download Photo
+                  </button>
+                )}
               </div>
 
               <div className="space-y-2 text-center sm:text-left">
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-slate-500">
-                  <span className="font-medium text-blue-800">{activeFaculty.teachingLevel}</span>
+                  <span className="font-medium text-blue-800">
+                    {normalizeStaffRole(activeFaculty.teachingLevel)}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span>{activeFaculty.department}</span>
                 </div>
@@ -429,11 +498,78 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
               </div>
             )}
 
+            {activeFaculty.achievementPhotos && activeFaculty.achievementPhotos.length > 0 && (
+              <div className="space-y-3" data-testid="faculty-certificates-grid">
+                <h4 className="text-xs font-medium uppercase tracking-wider text-slate-500 flex items-center gap-2">
+                  <Award className="w-4 h-4 text-blue-700" aria-hidden="true" />
+                  Certificates & Achievement Gallery
+                </h4>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {activeFaculty.achievementPhotos.map((photoUrl, idx) => (
+                    <button
+                      key={`${activeFaculty.id}-cert-${idx}`}
+                      type="button"
+                      onClick={() => setPreviewCertUrl(photoUrl)}
+                      aria-label={`View certificate photo ${idx + 1} for ${activeFaculty.fullName}`}
+                      className="group aspect-[4/3] rounded-xl overflow-hidden bg-slate-100 border border-slate-200 hover:border-blue-300 transition-all shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                    >
+                      <LazyImage
+                        src={photoUrl}
+                        alt={`${activeFaculty.fullName} achievement ${idx + 1}`}
+                        fallbackType="event"
+                        fallbackName={activeFaculty.fullName}
+                        wrapperClassName="w-full h-full"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {activeFaculty.verifiedDetails && (
               <div className="pt-4 border-t border-slate-200/80 text-xs text-slate-500">
                 {activeFaculty.verifiedDetails}
               </div>
             )}
+          </div>
+        )}
+      </GlassModal>
+
+      {/* Enlarged Certificate Viewer */}
+      <GlassModal
+        open={Boolean(previewCertUrl)}
+        onClose={() => setPreviewCertUrl(null)}
+        title="Achievement / Certificate"
+        maxWidthClass="max-w-3xl"
+      >
+        {previewCertUrl && (
+          <div className="space-y-3">
+            <div className="rounded-2xl overflow-hidden bg-slate-100 border border-slate-200">
+              <img
+                src={previewCertUrl}
+                alt="Faculty achievement certificate"
+                referrerPolicy="no-referrer"
+                className="w-full max-h-[70vh] object-contain mx-auto"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                data-testid="download-cert-hd-btn"
+                onClick={() =>
+                  downloadMediaFile(
+                    previewCertUrl,
+                    `${activeFaculty?.fullName ?? 'staff'}_certificate`,
+                    'image'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-blue-900 transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Download HD</span>
+              </button>
+            </div>
           </div>
         )}
       </GlassModal>

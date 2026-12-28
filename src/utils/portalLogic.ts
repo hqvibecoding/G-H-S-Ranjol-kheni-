@@ -2,6 +2,7 @@ import type {
   AcademicResult,
   CollegeEvent,
   CollegeInfo,
+  CollegeVideo,
   FacultyMember,
   SportsAchievement,
   StoryQuoteFont,
@@ -13,6 +14,9 @@ import type {
 
 export const FACULTY_PAGE_SIZE = 6;
 
+export const STAFF_ROLES = ['HR', 'High School', 'Clerk', 'Peon'] as const;
+export type StaffRoleOption = (typeof STAFF_ROLES)[number];
+
 export const TEACHING_LEVELS: TeachingLevel[] = [
   'Primary',
   'Middle School',
@@ -20,7 +24,63 @@ export const TEACHING_LEVELS: TeachingLevel[] = [
   'Science',
   'Commerce',
   'Arts',
+  'HR',
+  'Clerk',
+  'Peon',
 ];
+
+export function normalizeStaffRole(level: TeachingLevel | undefined): StaffRoleOption {
+  if (level === 'HR') return 'HR';
+  if (level === 'Clerk') return 'Clerk';
+  if (level === 'Peon') return 'Peon';
+  return 'High School';
+}
+
+export function isSpecialStaffRole(
+  level: TeachingLevel | undefined
+): level is 'HR' | 'Clerk' | 'Peon' {
+  return level === 'HR' || level === 'Clerk' || level === 'Peon';
+}
+
+export function getStaffRoleSortRank(level: TeachingLevel | undefined): number {
+  const role = normalizeStaffRole(level);
+  switch (role) {
+    case 'HR':
+      return 0;
+    case 'High School':
+      return 1;
+    case 'Clerk':
+      return 2;
+    case 'Peon':
+      return 3;
+  }
+}
+
+export function sortFacultyByRoleOrder(faculty: FacultyMember[]): FacultyMember[] {
+  return [...faculty].sort((a, b) => {
+    const rankDiff = getStaffRoleSortRank(a.teachingLevel) - getStaffRoleSortRank(b.teachingLevel);
+    if (rankDiff !== 0) return rankDiff;
+    const orderDiff = (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+    if (orderDiff !== 0) return orderDiff;
+    return a.fullName.localeCompare(b.fullName);
+  });
+}
+
+export function isAdminRouteRequested(hash: string, search: string): boolean {
+  const normalizedHash = hash.trim().toLowerCase();
+  if (normalizedHash === '#admin' || normalizedHash === '#/admin') {
+    return true;
+  }
+  if (search) {
+    try {
+      const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
+      if (params.has('admin')) return true;
+    } catch {
+      /* ignore malformed query string */
+    }
+  }
+  return false;
+}
 
 export const DEFAULT_EVENT_CATEGORIES = [
   'Independence Day',
@@ -29,6 +89,19 @@ export const DEFAULT_EVENT_CATEGORIES = [
   'Cultural Events',
   'Farewell',
   'Other College Events',
+];
+
+export const SPORT_OPTIONS = [
+  'Athletics',
+  'Chess',
+  'Cricket',
+  'Badminton',
+  'Basketball',
+  'Football',
+  'Volleyball',
+  'Table Tennis',
+  'Swimming',
+  'Kabaddi',
 ];
 
 export const TIMELINE_CATEGORIES: TimelineCategory[] = [
@@ -40,6 +113,204 @@ export const TIMELINE_CATEGORIES: TimelineCategory[] = [
 ];
 
 export const ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+
+export function isSafeMediaUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/src/') || trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeImageUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const url = new URL(trimmed);
+    const host = url.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'drive.google.com') {
+      const fileMatch = url.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
+      const id = fileMatch?.[1] || url.searchParams.get('id');
+      if (id && /^[a-zA-Z0-9_-]{10,}$/.test(id)) {
+        return `https://lh3.googleusercontent.com/d/${id}=w1600`;
+      }
+    }
+  } catch {
+    // Keep non-URL drafts (e.g., partial typing or relative /src/ paths) untouched
+  }
+  return trimmed;
+}
+
+export interface CloudinaryTransformOptions {
+  width?: number;
+  height?: number;
+  crop?: 'limit' | 'fill' | 'thumb';
+  gravity?: 'auto' | 'face';
+}
+
+/**
+ * Adds automatic WebP/AVIF + smart quality + responsive width transforms
+ * strictly for Cloudinary image delivery URLs (never modifies HD download links).
+ */
+export function optimizeCloudinaryUrl(
+  rawUrl: string | undefined,
+  options: CloudinaryTransformOptions = {}
+): string {
+  if (!rawUrl) return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed.includes('res.cloudinary.com/') || !trimmed.includes('/image/upload/')) {
+    return trimmed;
+  }
+  const marker = '/image/upload/';
+  const idx = trimmed.indexOf(marker);
+  if (idx === -1) return trimmed;
+  const prefix = trimmed.slice(0, idx + marker.length);
+  const rest = trimmed.slice(idx + marker.length);
+  // Skip if URL already contains an explicit transform segment (e.g., f_auto, w_, q_, c_)
+  const firstSegment = rest.split('/')[0] ?? '';
+  if (
+    firstSegment &&
+    !firstSegment.startsWith('v') &&
+    /(?:^|,)(?:f_|q_|w_|h_|c_|g_|dpr_)/.test(firstSegment)
+  ) {
+    return trimmed;
+  }
+  const parts = ['f_auto', 'q_auto'];
+  if (options.width && options.width > 0) {
+    parts.push(`w_${Math.round(options.width)}`);
+  }
+  if (options.height && options.height > 0) {
+    parts.push(`h_${Math.round(options.height)}`);
+  }
+  if (options.crop) {
+    parts.push(`c_${options.crop}`);
+  } else if (options.width) {
+    parts.push('c_limit');
+  }
+  if (options.gravity) {
+    parts.push(`g_${options.gravity}`);
+  }
+  return `${prefix}${parts.join(',')}/${rest}`;
+}
+
+export function getHeroImages(
+  info: Pick<CollegeInfo, 'heroImageUrl' | 'heroImages'>,
+  fallbackUrl: string
+): string[] {
+  const fromList = Array.isArray(info.heroImages)
+    ? info.heroImages.map((u) => u.trim()).filter((u) => isSafeMediaUrl(u))
+    : [];
+  if (fromList.length > 0) return fromList;
+  if (info.heroImageUrl && isSafeMediaUrl(info.heroImageUrl)) {
+    return [info.heroImageUrl.trim()];
+  }
+  return [fallbackUrl];
+}
+
+export function getNextHeroIndex(current: number, total: number): number {
+  if (total <= 1) return 0;
+  return (Math.max(0, current) + 1) % total;
+}
+
+export type ParsedVideoSource =
+  | { kind: 'youtube'; embedUrl: string; thumbnailUrl?: string }
+  | { kind: 'vimeo'; embedUrl: string }
+  | { kind: 'direct'; srcUrl: string }
+  | { kind: 'invalid' };
+
+export function parseVideoSource(rawUrl: string | undefined): ParsedVideoSource {
+  if (!rawUrl || !isSafeMediaUrl(rawUrl)) return { kind: 'invalid' };
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('/')) {
+    return { kind: 'direct', srcUrl: trimmed };
+  }
+  try {
+    const url = new URL(trimmed);
+    const host = url.hostname.replace(/^www\./, '').toLowerCase();
+
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+      if (url.pathname.startsWith('/embed/')) {
+        const id = url.pathname.split('/embed/')[1]?.split('/')[0];
+        if (id && /^[a-zA-Z0-9_-]{6,20}$/.test(id)) {
+          return {
+            kind: 'youtube',
+            embedUrl: `https://www.youtube-nocookie.com/embed/${id}?rel=0&modestbranding=1`,
+            thumbnailUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`,
+          };
+        }
+      }
+      if (url.pathname.startsWith('/shorts/')) {
+        const id = url.pathname.split('/shorts/')[1]?.split('/')[0];
+        if (id && /^[a-zA-Z0-9_-]{6,20}$/.test(id)) {
+          return {
+            kind: 'youtube',
+            embedUrl: `https://www.youtube-nocookie.com/embed/${id}?rel=0&modestbranding=1`,
+            thumbnailUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`,
+          };
+        }
+      }
+      const v = url.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) {
+        return {
+          kind: 'youtube',
+          embedUrl: `https://www.youtube-nocookie.com/embed/${v}?rel=0&modestbranding=1`,
+          thumbnailUrl: `https://img.youtube.com/vi/${v}/hqdefault.jpg`,
+        };
+      }
+      return { kind: 'invalid' };
+    }
+
+    if (host === 'youtu.be') {
+      const id = url.pathname.replace(/^\//, '').split('/')[0];
+      if (id && /^[a-zA-Z0-9_-]{6,20}$/.test(id)) {
+        return {
+          kind: 'youtube',
+          embedUrl: `https://www.youtube-nocookie.com/embed/${id}?rel=0&modestbranding=1`,
+          thumbnailUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`,
+        };
+      }
+      return { kind: 'invalid' };
+    }
+
+    if (host === 'vimeo.com' || host === 'player.vimeo.com') {
+      const match = url.pathname.match(/\/(?:video\/)?(\d{5,15})/);
+      if (match) {
+        return {
+          kind: 'vimeo',
+          embedUrl: `https://player.vimeo.com/video/${match[1]}`,
+        };
+      }
+      return { kind: 'invalid' };
+    }
+
+    return { kind: 'direct', srcUrl: trimmed };
+  } catch {
+    return { kind: 'invalid' };
+  }
+}
+
+export function sortResultBannersDescending(results: AcademicResult[]): AcademicResult[] {
+  return [...results].sort((a, b) => b.academicYear.localeCompare(a.academicYear));
+}
+
+export function getFeaturedResultBanner(results: AcademicResult[]): AcademicResult | null {
+  if (results.length === 0) return null;
+  const sorted = sortResultBannersDescending(results);
+  return sorted.find((r) => r.isCurrent) ?? sorted[0] ?? null;
+}
+
+export function sortVideos(videos: CollegeVideo[]): CollegeVideo[] {
+  return [...videos].sort((a, b) =>
+    a.displayOrder !== b.displayOrder
+      ? a.displayOrder - b.displayOrder
+      : b.year.localeCompare(a.year)
+  );
+}
 
 export type ConcreteStoryQuoteFont = Exclude<StoryQuoteFont, 'auto'>;
 
@@ -262,7 +533,7 @@ export function validateFacultyInput(input: Partial<FacultyMember>): string | nu
     validateStringRange(input.subject, 'Subject', 2, 100) ||
     validateStringRange(input.department, 'Department', 2, 100) ||
     (!input.teachingLevel || !TEACHING_LEVELS.includes(input.teachingLevel)
-      ? 'Please select a valid teaching level.'
+      ? 'Please select a valid role (HR, High School, Clerk, or Peon).'
       : null) ||
     validateStringRange(input.shortIntro, 'Short introduction', 10, 400) ||
     validateStringRange(input.qualifications, 'Qualifications', 2, 300) ||
@@ -272,7 +543,10 @@ export function validateFacultyInput(input: Partial<FacultyMember>): string | nu
     input.experienceYears > 70
       ? 'Experience years must be between 0 and 70.'
       : null) ||
-    ((input.photoUrl ?? '').length > 1024 ? 'Photo URL exceeds 1024 characters.' : null)
+    ((input.photoUrl ?? '').length > 1024 ? 'Photo URL exceeds 1024 characters.' : null) ||
+    ((input.achievementPhotos ?? []).length > 6
+      ? 'At most 6 achievement/certificate photos are allowed.'
+      : null)
   );
 }
 
@@ -296,7 +570,13 @@ export function validateAcademicInput(input: Partial<AcademicResult>): string | 
       ? 'Distinction count must be between 0 and 5000.'
       : null) ||
     validateStringRange(input.topScoreSummary, 'Top score summary', 4, 300) ||
-    validateStringRange(input.achievementsNote, 'Achievements note', 4, 600)
+    validateStringRange(input.achievementsNote, 'Achievements note', 4, 600) ||
+    ((input.bannerImageUrl ?? '').length > 1024
+      ? 'Result banner image URL exceeds 1024 characters.'
+      : null) ||
+    ((input.shortDescription ?? '').length > 600
+      ? 'Short description must be at most 600 characters.'
+      : null)
   );
 }
 
@@ -319,7 +599,33 @@ export function validateSportInput(input: Partial<SportsAchievement>): string | 
     (!input.level || !validLevels.includes(input.level) ? 'Select a valid competition level.' : null) ||
     validateStringRange(input.rank, 'Rank / medal', 1, 60) ||
     validateStringRange(input.year, 'Year', 4, 12) ||
+    ((input.course ?? '').length > 80 ? 'Course / class must be at most 80 characters.' : null) ||
     validateStringRange(input.verifiedDetails, 'Verified details', 4, 500)
+  );
+}
+
+export function validateVideoInput(input: Partial<CollegeVideo>): string | null {
+  const parsed = parseVideoSource(input.videoUrl);
+  return (
+    validateStringRange(input.title, 'Video title', 2, 140) ||
+    validateStringRange(input.eventName, 'Event name', 2, 100) ||
+    validateStringRange(input.videoUrl, 'Video URL', 5, 1024) ||
+    (parsed.kind === 'invalid'
+      ? 'Enter a valid YouTube, Vimeo, or direct HTTPS MP4/WebM video URL.'
+      : null) ||
+    ((input.thumbnailUrl ?? '').length > 1024
+      ? 'Thumbnail URL exceeds 1024 characters.'
+      : null) ||
+    ((input.description ?? '').length > 600
+      ? 'Short description must be at most 600 characters.'
+      : null) ||
+    validateStringRange(input.year, 'Year', 4, 20) ||
+    (typeof input.displayOrder !== 'number' ||
+    Number.isNaN(input.displayOrder) ||
+    input.displayOrder < 0 ||
+    input.displayOrder > 1000
+      ? 'Display order must be between 0 and 1000.'
+      : null)
   );
 }
 
@@ -372,3 +678,135 @@ export function validateCollegeInfoInput(input: Partial<CollegeInfo>): string | 
     validateStringRange(input.phone, 'Phone', 5, 40)
   );
 }
+
+export interface StorageErrorLike {
+  code?: string;
+  message?: string;
+}
+
+export function formatStorageErrorMessage(
+  error: unknown,
+  fallbackBucket = 'fresh-vim-zv85f'
+): string {
+  const err = (error ?? {}) as StorageErrorLike;
+  const code = typeof err.code === 'string' ? err.code : '';
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const lower = `${code} ${msg}`.toLowerCase();
+
+  if (lower.includes('storage/unauthorized') || lower.includes('403')) {
+    return `Firebase Storage permission denied. In Firebase Console (${fallbackBucket} -> Storage -> Rules), allow authenticated admin uploads, or configure Cloudinary in School Info.`;
+  }
+  if (lower.includes('storage/bucket-not-found') || lower.includes('404')) {
+    return `Firebase Storage is not enabled yet. Open Firebase Console (${fallbackBucket} -> Build -> Storage -> Get Started), or configure Cloudinary in School Info.`;
+  }
+  if (lower.includes('storage/quota-exceeded')) {
+    return 'Firebase Storage quota exceeded. Upgrade plan or configure free Cloudinary upload in School Info.';
+  }
+  if (lower.includes('storage/retry-limit-exceeded') || lower.includes('network')) {
+    return 'Network error while uploading to Firebase Storage. Please check your internet connection and try again.';
+  }
+  if (lower.includes('storage/canceled')) {
+    return 'Upload was canceled.';
+  }
+  if (lower.includes('storage/object-not-found')) {
+    return 'Uploaded file could not be found in Firebase Storage.';
+  }
+  if (lower.includes('storage/invalid-argument') || lower.includes('storage/invalid-format')) {
+    return 'Unsupported file format. Choose a valid JPG/PNG/WebP image or MP4/WebM video.';
+  }
+  if (lower.includes('timed out')) {
+    return msg;
+  }
+  if (msg.trim()) {
+    return `Firebase Storage upload failed (${msg}). Enable Storage in Firebase Console (${fallbackBucket}) or configure Cloudinary in School Info.`;
+  }
+  return `Firebase Storage upload failed. Enable Storage in Firebase Console (${fallbackBucket}) or configure Cloudinary in School Info.`;
+}
+
+export function formatPortalErrorMessage(
+  error: unknown,
+  authorizedAdminLabel?: string
+): string {
+  const adminTarget = authorizedAdminLabel?.trim() || 'the authorized school Google Admin account';
+  const raw = error instanceof Error ? error.message : String(error ?? 'Operation failed.');
+
+  // Parse structured JSON errors thrown by handleFirestoreError
+  if (raw.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as {
+        error?: string;
+        operationType?: string;
+        path?: string | null;
+        authInfo?: { email?: string | null; emailVerified?: boolean | null };
+      };
+      const inner = (parsed.error ?? '').toLowerCase();
+      const email = parsed.authInfo?.email ?? null;
+      const op = parsed.operationType ?? 'change';
+
+      if (inner.includes('permission') || inner.includes('insufficient')) {
+        if (!email) {
+          return `Please sign in with ${adminTarget} before you can ${op} data in Firestore.`;
+        }
+        if (parsed.authInfo?.emailVerified === false) {
+          return `Your Google account (${email}) email is not verified. Please sign in with ${adminTarget}.`;
+        }
+        if (authorizedAdminLabel && email !== authorizedAdminLabel) {
+          return `Signed in as ${email}, which is not authorized to modify Firestore. Please switch to ${adminTarget}.`;
+        }
+        if (!authorizedAdminLabel) {
+          return `Signed in as ${email}, which is not authorized to modify Firestore. Please sign in with ${adminTarget}.`;
+        }
+        return `Firestore permission denied while trying to ${op} ${parsed.path ?? 'data'}. Please refresh and sign in again.`;
+      }
+
+      if (inner.includes('unavailable') || inner.includes('offline') || inner.includes('network')) {
+        return 'Cannot reach Cloud Firestore right now. Check your internet connection and try again.';
+      }
+
+      if (inner.includes('not-found')) {
+        return `Record not found in Firestore (${parsed.path ?? 'item'}). Refresh the page to sync.`;
+      }
+
+      if (parsed.error) {
+        return parsed.error;
+      }
+    } catch {
+      // Fall through to plain message handling
+    }
+  }
+
+  const lower = raw.toLowerCase();
+  if (lower.includes('missing or insufficient permissions') || lower.includes('permission-denied')) {
+    return `Please sign in with ${adminTarget} to save, upload, or delete in Firestore.`;
+  }
+  if (lower.includes('auth/popup-closed-by-user')) {
+    return 'Google sign-in popup was closed before completing.';
+  }
+  if (lower.includes('auth/popup-blocked')) {
+    return 'Sign-in popup was blocked by the browser. Please allow popups and try again.';
+  }
+  return raw;
+}
+
+export function countSampleRecords(data: {
+  faculty: { isSample?: boolean }[];
+  academicResults: { isSample?: boolean }[];
+  events: { isSample?: boolean }[];
+  sports: { isSample?: boolean }[];
+  videos: { isSample?: boolean }[];
+  students: { isSample?: boolean }[];
+  timeline: { isSample?: boolean }[];
+}): number {
+  const count = (arr: { isSample?: boolean }[]) =>
+    arr.reduce((acc, item) => acc + (item.isSample ? 1 : 0), 0);
+  return (
+    count(data.faculty) +
+    count(data.academicResults) +
+    count(data.events) +
+    count(data.sports) +
+    count(data.videos) +
+    count(data.students) +
+    count(data.timeline)
+  );
+}
+

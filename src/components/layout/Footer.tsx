@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowUp,
   Globe,
   GraduationCap,
+  Lock,
   Mail,
   MapPin,
   Phone,
@@ -17,8 +18,6 @@ interface FooterProps {
   onOpenAdmin: () => void;
 }
 
-const ADMIN_HOLD_MS = 5000;
-
 export function Footer({
   collegeInfo,
   onNavigateSection,
@@ -26,8 +25,6 @@ export function Footer({
 }: FooterProps) {
   const prefersReducedMotion = useReducedMotion();
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const [isHoldingAdmin, setIsHoldingAdmin] = useState(false);
-  const holdTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const onScroll = () => {
@@ -37,26 +34,6 @@ export function Footer({
     onScroll();
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
-
-  const cancelAdminHold = useCallback(() => {
-    if (holdTimerRef.current !== null) {
-      window.clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-    setIsHoldingAdmin(false);
-  }, []);
-
-  const startAdminHold = useCallback(() => {
-    cancelAdminHold();
-    setIsHoldingAdmin(true);
-    holdTimerRef.current = window.setTimeout(() => {
-      holdTimerRef.current = null;
-      setIsHoldingAdmin(false);
-      onOpenAdmin();
-    }, ADMIN_HOLD_MS);
-  }, [cancelAdminHold, onOpenAdmin]);
-
-  useEffect(() => cancelAdminHold, [cancelAdminHold]);
 
   const scrollToTop = () => {
     window.scrollTo({
@@ -68,12 +45,6 @@ export function Footer({
   return (
     <>
       <footer className="mt-16 sm:mt-24 rounded-t-[2rem] sm:rounded-t-[3rem] border-t border-white bg-gradient-to-b from-white via-[#f5f8fd] to-[#e9eff8] shadow-[inset_0_1px_0_rgba(255,255,255,1),0_-20px_48px_-26px_rgba(15,23,42,0.12)] section-perf-contain">
-        <style>{`
-          @keyframes admin-hold-fill {
-            from { transform: scaleX(0); }
-            to { transform: scaleX(1); }
-          }
-        `}</style>
 
         <div className="max-w-7xl mx-auto px-5 sm:px-8 lg:px-10 pt-14 sm:pt-20 pb-10 sm:pb-12">
           {/* Top Signature Institutional Band */}
@@ -106,11 +77,11 @@ export function Footer({
               </h3>
               <ul className="space-y-2.5 text-sm text-slate-700">
                 {[
-                  { id: 'hero', label: 'Campus Home' },
-                  { id: 'faculty', label: 'Faculty Directory' },
-                  { id: 'events', label: 'Events Gallery' },
-                  { id: 'sports', label: 'Sports Honors' },
-                  { id: 'timeline', label: 'College Timeline' },
+                  { id: 'hero', label: 'School Home' },
+                  { id: 'faculty', label: 'Faculty & Staff' },
+                  { id: 'events', label: 'School Events' },
+                  { id: 'sports', label: 'Sports & Honors' },
+                  { id: 'timeline', label: 'School History' },
                 ].map((link) => (
                   <li key={link.id}>
                     <a
@@ -131,19 +102,31 @@ export function Footer({
             {/* Column 3: Legacy Archive */}
             <div className="lg:col-span-2 space-y-4">
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-                Legacy
+                Archive
               </h3>
               <ul className="space-y-2.5 text-sm text-slate-700">
                 <li>
                   <a
-                    href="#legacy"
+                    href="#results"
                     onClick={(e) => {
                       e.preventDefault();
-                      onNavigateSection('legacy');
+                      onNavigateSection('results');
                     }}
                     className="inline-flex items-center gap-1.5 hover:text-blue-800 hover:translate-x-0.5 transition-all duration-200"
                   >
-                    Our Batch & Stories
+                    Academic Results
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="#videos"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onNavigateSection('videos');
+                    }}
+                    className="inline-flex items-center gap-1.5 hover:text-blue-800 hover:translate-x-0.5 transition-all duration-200"
+                  >
+                    Event Video Archive
                   </a>
                 </li>
                 <li>
@@ -155,19 +138,7 @@ export function Footer({
                     }}
                     className="inline-flex items-center gap-1.5 hover:text-blue-800 hover:translate-x-0.5 transition-all duration-200"
                   >
-                    Championship Honors
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="#events"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onNavigateSection('events');
-                    }}
-                    className="inline-flex items-center gap-1.5 hover:text-blue-800 hover:translate-x-0.5 transition-all duration-200"
-                  >
-                    Memory Archive
+                    Sports &amp; Achievements
                   </a>
                 </li>
               </ul>
@@ -200,7 +171,12 @@ export function Footer({
                   <span className="w-8 h-8 rounded-xl bg-white border border-white shadow-[0_6px_14px_-6px_rgba(15,23,42,0.12)] flex items-center justify-center shrink-0">
                     <Phone className="w-4 h-4 text-blue-800" aria-hidden="true" />
                   </span>
-                  <span className="font-mono-tabular">{collegeInfo.phone}</span>
+                  <a
+                    href={`tel:${collegeInfo.phone.replace(/[^\d+]/g, '')}`}
+                    className="font-mono-tabular hover:text-blue-800 transition-colors"
+                  >
+                    {collegeInfo.phone}
+                  </a>
                 </li>
               </ul>
 
@@ -251,65 +227,28 @@ export function Footer({
             </div>
           </div>
 
-          {/* Minimal Plain-Text Admin Trigger (5-Second Press & Hold) */}
-          <div className="py-6 flex items-center justify-center">
-            <div className="w-full flex items-center gap-4 sm:gap-6">
-              <div className="h-px flex-1 bg-gradient-to-r from-transparent via-slate-300/70 to-slate-300/70" aria-hidden="true" />
-
-              <button
-                type="button"
-                data-testid="footer-admin-hold-btn"
-                onPointerDown={(e) => {
-                  if (e.button !== 0 && e.pointerType === 'mouse') return;
-                  startAdminHold();
-                }}
-                onPointerUp={cancelAdminHold}
-                onPointerLeave={cancelAdminHold}
-                onPointerCancel={cancelAdminHold}
-                onContextMenu={(e) => e.preventDefault()}
-                onKeyDown={(e) => {
-                  if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
-                    e.preventDefault();
-                    startAdminHold();
-                  }
-                }}
-                onKeyUp={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    cancelAdminHold();
-                  }
-                }}
-                aria-label="Press and hold for 5 seconds to open Admin Portal"
-                className={`relative select-none touch-none bg-transparent border-0 px-2 py-1 text-[11px] font-medium tracking-[0.14em] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded ${
-                  isHoldingAdmin ? 'text-blue-700' : 'text-slate-400 hover:text-slate-700'
-                }`}
-              >
-                <span>Admin</span>
-                {isHoldingAdmin && (
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      transformOrigin: 'left center',
-                      animation: `admin-hold-fill ${ADMIN_HOLD_MS}ms linear forwards`,
-                    }}
-                    className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-blue-600 rounded-full pointer-events-none will-change-transform"
-                  />
-                )}
-              </button>
-
-              <div className="h-px flex-1 bg-gradient-to-l from-transparent via-slate-300/70 to-slate-300/70" aria-hidden="true" />
-            </div>
-          </div>
+          <div className="h-px w-full bg-gradient-to-r from-transparent via-slate-300/70 to-transparent" aria-hidden="true" />
 
           {/* Crisp Bottom Institutional Credit Strip */}
           <div className="pt-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left text-xs text-slate-500">
             <p>
               © {new Date().getFullYear()} {collegeInfo.name} · Crafted with pride by the Graduating Class.
             </p>
-            {collegeInfo.isSamplePreview && (
-              <p className="text-[11px] uppercase tracking-[0.14em] text-slate-400 font-medium">
-                Sample Institutional Preview
-              </p>
-            )}
+            <div className="flex items-center gap-4">
+              {collegeInfo.isSamplePreview && (
+                <p className="text-[11px] uppercase tracking-[0.14em] text-slate-400 font-medium">
+                  Sample Institutional Preview
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors px-2.5 py-1 rounded-lg hover:bg-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Admin</span>
+              </button>
+            </div>
           </div>
         </div>
       </footer>
