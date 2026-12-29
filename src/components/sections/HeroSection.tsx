@@ -62,15 +62,26 @@ export function HeroSection({ collegeInfo, loading = false, onExplore }: HeroSec
 
   const currentHeroSrc = heroImages[activeImageIndex] ?? '';
   const hasMultiple = heroImages.length > 1;
+  const [isTabVisible, setIsTabVisible] = useState(
+    () => (typeof document !== 'undefined' ? !document.hidden : true)
+  );
+  const HERO_SLIDE_INTERVAL_MS = 4500;
+  const isAutoPlaying = hasMultiple && isHeroInView && isTabVisible && !prefersReducedMotion;
 
   React.useEffect(() => {
-    if (!hasMultiple || !isHeroInView || prefersReducedMotion) return;
+    const onVisibility = () => setIsTabVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  React.useEffect(() => {
+    if (!isAutoPlaying) return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
       setActiveImageIndex((prev) => getNextHeroIndex(prev, heroImages.length));
-    }, 4500);
+    }, HERO_SLIDE_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [hasMultiple, isHeroInView, prefersReducedMotion, heroImages.length, activeImageIndex]);
+  }, [isAutoPlaying, heroImages.length, activeImageIndex]);
 
   React.useEffect(() => {
     if (!hasMultiple) return;
@@ -194,11 +205,11 @@ export function HeroSection({ collegeInfo, loading = false, onExplore }: HeroSec
         </motion.div>
       </div>
 
-      {/* Bottom Controls: Subtle Multi-Image Switch Dots + Scroll-Down Indicator */}
-      <div className="relative z-10 pb-8 flex flex-col items-center gap-3.5">
+      {/* Bottom Controls: Sleek Compact Progress-Loading Dots + Scroll-Down Indicator */}
+      <div className="relative z-10 pb-6 sm:pb-8 flex flex-col items-center gap-3">
         {hasMultiple && (
           <div
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/80 sm:bg-white/55 sm:backdrop-blur-md border border-white/80 shadow-sm"
+            className="flex items-center gap-1 sm:gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full bg-white/60 sm:bg-white/50 backdrop-blur-md border border-white/80 shadow-[0_6px_18px_-8px_rgba(15,23,42,0.18)]"
             role="group"
             aria-label="Campus hero photos"
             data-testid="hero-dots"
@@ -215,12 +226,29 @@ export function HeroSection({ collegeInfo, loading = false, onExplore }: HeroSec
                   }}
                   aria-label={`Show campus photo ${idx + 1} of ${heroImages.length}`}
                   aria-pressed={isActive}
-                  className={`h-2 rounded-full transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                    isActive
-                      ? 'w-6 bg-slate-900'
-                      : 'w-2 bg-slate-500/45 hover:bg-slate-700/70'
-                  }`}
-                />
+                  className="relative flex items-center justify-center py-1 px-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-full"
+                >
+                  {isActive ? (
+                    <span
+                      data-testid="hero-active-progress-track"
+                      className="relative block h-1 sm:h-1.5 w-6 sm:w-9 rounded-full bg-slate-900/20 overflow-hidden"
+                    >
+                      <motion.span
+                        key={`progress-${activeImageIndex}-${isAutoPlaying ? 'run' : 'pause'}`}
+                        initial={{ scaleX: isAutoPlaying ? 0 : 1 }}
+                        animate={{ scaleX: 1 }}
+                        transition={
+                          isAutoPlaying
+                            ? { duration: HERO_SLIDE_INTERVAL_MS / 1000, ease: 'linear' }
+                            : { duration: 0.2 }
+                        }
+                        className="absolute inset-0 origin-left rounded-full bg-slate-900"
+                      />
+                    </span>
+                  ) : (
+                    <span className="block h-1 w-1 sm:h-1.5 sm:w-1.5 rounded-full bg-slate-600/40 hover:bg-slate-800/70 transition-colors" />
+                  )}
+                </button>
               );
             })}
           </div>

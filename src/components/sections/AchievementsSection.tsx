@@ -1,6 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
-import { ChevronLeft, ChevronRight, Download, Maximize2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AnimatePresence,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useTransform,
+  type PanInfo,
+} from 'framer-motion';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Maximize2,
+} from 'lucide-react';
 import type { AchievementPhoto } from '../../types/portal';
 import { downloadMediaFile } from '../../utils/downloadMedia';
 import {
@@ -8,6 +20,7 @@ import {
   getPrevLightboxIndex,
   sortAchievements,
 } from '../../utils/portalLogic';
+import { ExpandableDescription } from '../ui/ExpandableDescription';
 import { GlassModal } from '../ui/GlassModal';
 import { LazyImage } from '../ui/LazyImage';
 
@@ -16,28 +29,85 @@ interface AchievementsSectionProps {
   loading: boolean;
 }
 
-const INITIAL_ACHIEVEMENT_COUNT = 12;
+const MAX_VISIBLE_STACK = 4;
+const SWIPE_DISTANCE_THRESHOLD = 60;
+const SWIPE_VELOCITY_THRESHOLD = 280;
+
+// Tilted, tucked stack offsets mimicking Instagram / Snapchat message photo decks
+const STACK_SLOTS = [
+  { rotate: 0, x: 0, y: 0, scale: 1, opacity: 1, zIndex: 40 },
+  { rotate: -5.5, x: -20, y: 10, scale: 0.955, opacity: 0.96, zIndex: 30 },
+  { rotate: 6, x: 22, y: 16, scale: 0.91, opacity: 0.9, zIndex: 20 },
+  { rotate: -8.5, x: -28, y: 22, scale: 0.865, opacity: 0.82, zIndex: 10 },
+];
 
 export function AchievementsSection({
   achievements,
   loading,
 }: AchievementsSectionProps) {
   const prefersReducedMotion = useReducedMotion();
-  const [visibleCount, setVisibleCount] = useState(INITIAL_ACHIEVEMENT_COUNT);
+  const [frontIndex, setFrontIndex] = useState(0);
+  const [exitDirection, setExitDirection] = useState<-1 | 1>(1);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const didDragRef = useRef(false);
 
   const orderedAchievements = useMemo(
     () => sortAchievements(achievements),
     [achievements]
   );
-  const visibleAchievements = useMemo(
-    () => orderedAchievements.slice(0, visibleCount),
-    [orderedAchievements, visibleCount]
+
+  const total = orderedAchievements.length;
+
+  useEffect(() => {
+    if (frontIndex >= total && total > 0) {
+      setFrontIndex(0);
+    }
+  }, [frontIndex, total]);
+
+  const dragX = useMotionValue(0);
+  const dragRotate = useTransform(dragX, [-280, 0, 280], [-16, 0, 16]);
+  const dragScale = useTransform(dragX, [-280, 0, 280], [0.97, 1, 0.97]);
+
+  const advanceStack = useCallback(
+    (direction: -1 | 1) => {
+      if (total <= 1) return;
+      setExitDirection(direction);
+      setFrontIndex((prev) =>
+        direction === 1 ? (prev + 1) % total : (prev - 1 + total) % total
+      );
+      window.requestAnimationFrame(() => {
+        dragX.set(0);
+      });
+    },
+    [total, dragX]
   );
-  const remainingAchievements = Math.max(
-    0,
-    orderedAchievements.length - visibleAchievements.length
+
+  const handleDragStart = useCallback(() => {
+    didDragRef.current = true;
+  }, []);
+
+  const handleDragEnd = useCallback(
+    (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+      const swipedRight =
+        info.offset.x > SWIPE_DISTANCE_THRESHOLD ||
+        info.velocity.x > SWIPE_VELOCITY_THRESHOLD;
+      const swipedLeft =
+        info.offset.x < -SWIPE_DISTANCE_THRESHOLD ||
+        info.velocity.x < -SWIPE_VELOCITY_THRESHOLD;
+
+      if (swipedRight) {
+        // Swipe RIGHT -> fly card smoothly off to the RIGHT
+        advanceStack(1);
+      } else if (swipedLeft) {
+        // Swipe LEFT -> fly card smoothly off to the LEFT
+        advanceStack(-1);
+      }
+      window.setTimeout(() => {
+        didDragRef.current = false;
+      }, 90);
+    },
+    [advanceStack]
   );
 
   const handleDownloadAchievement = async (item: AchievementPhoto) => {
@@ -55,22 +125,36 @@ export function AchievementsSection({
   useEffect(() => {
     if (activeIndex === null) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight' && orderedAchievements.length > 1) {
+      if (e.key === 'ArrowRight' && total > 1) {
         setActiveIndex((prev) =>
-          prev === null ? null : getNextLightboxIndex(prev, orderedAchievements.length)
+          prev === null ? null : getNextLightboxIndex(prev, total)
         );
-      } else if (e.key === 'ArrowLeft' && orderedAchievements.length > 1) {
+      } else if (e.key === 'ArrowLeft' && total > 1) {
         setActiveIndex((prev) =>
-          prev === null ? null : getPrevLightboxIndex(prev, orderedAchievements.length)
+          prev === null ? null : getPrevLightboxIndex(prev, total)
         );
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeIndex, orderedAchievements.length]);
+  }, [activeIndex, total]);
+
+  const stackItems = useMemo(() => {
+    if (total === 0) return [];
+    const count = Math.min(total, MAX_VISIBLE_STACK);
+    return Array.from({ length: count }, (_, depth) => {
+      const index = (frontIndex + depth) % total;
+      return {
+        item: orderedAchievements[index],
+        index,
+        depth,
+      };
+    });
+  }, [orderedAchievements, frontIndex, total]);
 
   const activeItem =
     activeIndex !== null ? orderedAchievements[activeIndex] ?? null : null;
+  const frontItem = total > 0 ? orderedAchievements[frontIndex] ?? null : null;
 
   return (
     <section
@@ -79,134 +163,300 @@ export function AchievementsSection({
       data-testid="achievements-section"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <motion.div
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 'some' }}
-          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-          className="max-w-2xl space-y-2.5 sm:space-y-3 mb-10 sm:mb-12"
-        >
-          <p className="text-[11px] sm:text-xs font-medium uppercase tracking-widest text-blue-800">
-            School Honors &amp; Recognition
-          </p>
-          <h2 className="font-display section-headline-single font-semibold text-slate-950">
-            Achievements
-          </h2>
-          <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            A dedicated photographic gallery celebrating our school awards, certificates, trophies, and proud moments.
-          </p>
-        </motion.div>
-
-        {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
-            {Array.from({ length: 3 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="rounded-3xl overflow-hidden border border-slate-200/70 bg-white/90 shadow-sm"
-              >
-                <div className="aspect-[4/3] w-full skeleton-shimmer" />
-                <div className="p-5 space-y-2.5">
-                  <div className="h-3.5 w-20 rounded skeleton-shimmer" />
-                  <div className="h-6 w-3/4 rounded skeleton-shimmer" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : orderedAchievements.length === 0 ? (
-          <div className="glass-surface rounded-3xl p-12 text-center text-slate-600">
-            No achievement photos uploaded yet.
-          </div>
-        ) : (
-          <>
-          <div
-            className={`grid gap-6 sm:gap-8 ${
-              orderedAchievements.length === 1
-                ? 'grid-cols-1 max-w-2xl mx-auto'
-                : orderedAchievements.length === 2
-                  ? 'grid-cols-1 md:grid-cols-2'
-                  : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-            }`}
-            data-testid="achievements-grid"
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-10 items-center">
+          {/* Left Editorial Intro & Active Card Controls */}
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 'some' }}
+            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            className="lg:col-span-4 space-y-5"
           >
-            {visibleAchievements.map((item, idx) => (
-              <motion.article
-                key={item.id}
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 'some' }}
-                transition={{
-                  duration: 0.45,
-                  delay: (idx % 3) * 0.05,
-                  ease: [0.16, 1, 0.3, 1],
-                }}
-                className="group flex flex-col"
-              >
-                <button
-                  type="button"
-                  data-testid={`achievement-card-${idx}`}
-                  onClick={() => setActiveIndex(idx)}
-                  aria-label={`View achievement photo: ${item.title}`}
-                  className="w-full h-full flex flex-col text-left rounded-3xl overflow-hidden glass-surface-strong border border-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,1),0_18px_36px_-14px_rgba(15,23,42,0.16),0_6px_14px_-6px_rgba(15,23,42,0.07)] transition-[transform,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1.5 hover:shadow-[0_26px_46px_-14px_rgba(15,23,42,0.22)] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 cursor-pointer"
-                >
-                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100">
-                    <LazyImage
-                      src={item.photoUrl}
-                      alt={item.title}
-                      imgWidth={720}
-                      fallbackType="sport"
-                      fallbackName={item.title}
-                      wrapperClassName="w-full h-full"
-                      className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="absolute right-3 bottom-3 inline-flex items-center justify-center w-9 h-9 rounded-full bg-slate-950/50 text-white backdrop-blur-md border border-white/40 opacity-0 group-hover:opacity-100 transition-opacity duration-200"
-                    >
-                      <Maximize2 className="w-4 h-4" />
-                    </span>
-                  </div>
+            <div className="space-y-2.5 sm:space-y-3">
+              <p className="text-[11px] sm:text-xs font-medium uppercase tracking-widest text-blue-800">
+                School Honors &amp; Recognition
+              </p>
+              <h2 className="font-display section-headline-single font-semibold text-slate-950">
+                Achievements
+              </h2>
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                Slide or flick the top photo left or right to peel smoothly through our proudest awards, certificates, and trophies.
+              </p>
+            </div>
 
-                  <div className="p-5 flex-1 flex flex-col justify-between gap-2">
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-mono-tabular font-semibold text-blue-800">
-                        {item.year}
-                      </p>
-                      <h3 className="font-display text-xl font-semibold text-slate-950 leading-snug group-hover:text-blue-900 transition-colors">
-                        {item.title}
-                      </h3>
-                    </div>
-                    {item.description && (
-                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-2">
-                        {item.description}
-                      </p>
+            {frontItem && !loading && (
+              <div className="glass-surface-strong rounded-3xl p-5 sm:p-6 border border-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,1),0_18px_38px_-16px_rgba(15,23,42,0.16)] space-y-3">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-mono-tabular font-semibold text-blue-800">
+                    {frontItem.year}
+                  </span>
+                  <span className="font-mono-tabular text-slate-500">
+                    {frontIndex + 1} / {total}
+                  </span>
+                </div>
+                <h3 className="font-display text-xl sm:text-2xl font-semibold text-slate-950 leading-snug">
+                  {frontItem.title}
+                </h3>
+                {frontItem.description && (
+                  <p className="text-sm text-slate-600 leading-relaxed line-clamp-3">
+                    {frontItem.description}
+                  </p>
+                )}
+
+                <div className="pt-1 flex items-center justify-between gap-3">
+                  <div className="inline-flex items-center gap-2">
+                    {total > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          data-testid="achievement-stack-prev-btn"
+                          aria-label="Swipe left to previous achievement"
+                          onClick={() => advanceStack(-1)}
+                          className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-white hover:bg-slate-50 border border-slate-200/90 text-slate-800 shadow-sm transition-all hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                        >
+                          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="achievement-stack-next-btn"
+                          aria-label="Swipe right to next achievement"
+                          onClick={() => advanceStack(1)}
+                          className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-slate-950 hover:bg-blue-900 text-white shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                        >
+                          <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </>
                     )}
                   </div>
-                </button>
 
+                  <div className="inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="achievement-open-lightbox-btn"
+                      onClick={() => setActiveIndex(frontIndex)}
+                      aria-label={`Open full view: ${frontItem.title}`}
+                      className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-white hover:bg-slate-50 border border-slate-200/90 text-slate-800 shadow-sm transition-all hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                    >
+                      <Maximize2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    {frontItem.photoUrl && (
+                      <button
+                        type="button"
+                        disabled={downloadingId === frontItem.id}
+                        onClick={() => handleDownloadAchievement(frontItem)}
+                        aria-label={`Download HD photo: ${frontItem.title}`}
+                        title="Download HD"
+                        className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                      >
+                        <Download className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </motion.div>
+
+          {/* Right: Enlarged High-Quality Instagram / Snapchat Swipeable Photo Deck */}
+          <div className="lg:col-span-8 flex flex-col items-center justify-center">
+            {loading ? (
+              <div className="relative w-full max-w-[400px] sm:max-w-[540px] lg:max-w-[600px] xl:max-w-[640px] aspect-[5/4] sm:aspect-[4/3]">
+                <div className="absolute inset-0 rounded-[2rem] bg-white/70 border border-white -rotate-6 -translate-x-5 translate-y-2.5 scale-95 shadow-lg" />
+                <div className="absolute inset-0 rounded-[2rem] overflow-hidden border border-white bg-white shadow-xl skeleton-shimmer" />
+              </div>
+            ) : total === 0 ? (
+              <div className="glass-surface rounded-3xl p-12 text-center text-slate-600 w-full max-w-lg">
+                No achievement photos uploaded yet.
+              </div>
+            ) : (
+              <div className="w-full flex flex-col items-center gap-6 px-2 sm:px-6">
                 <div
-                  aria-hidden="true"
-                  className="floating-ground-shadow mx-auto w-3/4 h-3 -mt-1 rounded-full pointer-events-none"
-                />
-              </motion.article>
-            ))}
+                  className="relative w-full max-w-[calc(100vw-2.75rem)] sm:max-w-[540px] lg:max-w-[600px] xl:max-w-[650px] aspect-[5/4] sm:aspect-[4/3] select-none touch-pan-y"
+                  data-testid="achievements-stack"
+                >
+                  {/* Soft ambient ground shadow beneath the tilted deck */}
+                  <div
+                    aria-hidden="true"
+                    className="floating-ground-shadow absolute -bottom-7 inset-x-10 h-6 rounded-full pointer-events-none"
+                  />
+
+                  <AnimatePresence initial={false} mode="popLayout" custom={exitDirection}>
+                    {stackItems
+                      .slice()
+                      .reverse()
+                      .map(({ item, index, depth }) => {
+                        const slot = STACK_SLOTS[depth] ?? STACK_SLOTS[STACK_SLOTS.length - 1];
+                        const isFront = depth === 0;
+
+                        return (
+                          <motion.div
+                            key={`${item.id}-${index}`}
+                            custom={exitDirection}
+                            variants={{
+                              exit: (dir: -1 | 1) =>
+                                prefersReducedMotion
+                                  ? { opacity: 0 }
+                                  : {
+                                      x: dir * 620,
+                                      y: -30,
+                                      rotate: dir * 24,
+                                      opacity: 0,
+                                      scale: 0.92,
+                                      transition: {
+                                        duration: 0.34,
+                                        ease: [0.22, 1, 0.36, 1],
+                                      },
+                                    },
+                            }}
+                            initial={
+                              prefersReducedMotion
+                                ? { opacity: 0 }
+                                : {
+                                    scale: slot.scale * 0.94,
+                                    opacity: 0,
+                                    x: slot.x,
+                                    y: slot.y + 18,
+                                    rotate: slot.rotate,
+                                  }
+                            }
+                            animate={{
+                              scale: slot.scale,
+                              opacity: slot.opacity,
+                              x: slot.x,
+                              y: slot.y,
+                              rotate: slot.rotate,
+                              zIndex: slot.zIndex,
+                            }}
+                            exit="exit"
+                            transition={
+                              prefersReducedMotion
+                                ? { duration: 0.15 }
+                                : {
+                                    type: 'spring',
+                                    stiffness: 240,
+                                    damping: 26,
+                                    mass: 0.9,
+                                  }
+                            }
+                            style={
+                              isFront
+                                ? {
+                                    x: dragX,
+                                    rotate: dragRotate,
+                                    scale: dragScale,
+                                    zIndex: slot.zIndex,
+                                  }
+                                : { zIndex: slot.zIndex }
+                            }
+                            drag={isFront && total > 1 ? 'x' : false}
+                            dragConstraints={{ left: 0, right: 0 }}
+                            dragElastic={0.92}
+                            dragMomentum={false}
+                            onDragStart={isFront ? handleDragStart : undefined}
+                            onDragEnd={isFront ? handleDragEnd : undefined}
+                            whileDrag={{ cursor: 'grabbing', scale: 1.01 }}
+                            data-testid={
+                              isFront ? 'achievement-stack-front-card' : `achievement-stack-card-${depth}`
+                            }
+                            className={`absolute inset-0 rounded-[2rem] sm:rounded-[2.25rem] overflow-hidden bg-white p-2 sm:p-3 border border-white/95 shadow-[0_28px_60px_-16px_rgba(15,23,42,0.34),0_10px_24px_-8px_rgba(15,23,42,0.16)] will-change-transform ${
+                              isFront
+                                ? total > 1
+                                  ? 'cursor-grab'
+                                  : 'cursor-pointer'
+                                : 'pointer-events-none'
+                            }`}
+                          >
+                            <div
+                              role="button"
+                              tabIndex={isFront ? 0 : -1}
+                              aria-label={
+                                isFront ? `View achievement photo: ${item.title}` : undefined
+                              }
+                              onClick={() => {
+                                if (!isFront || didDragRef.current) return;
+                                setActiveIndex(index);
+                              }}
+                              onKeyDown={(e) => {
+                                if (!isFront) return;
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setActiveIndex(index);
+                                } else if (e.key === 'ArrowRight') {
+                                  e.preventDefault();
+                                  advanceStack(1);
+                                } else if (e.key === 'ArrowLeft') {
+                                  e.preventDefault();
+                                  advanceStack(-1);
+                                }
+                              }}
+                              className="relative w-full h-full rounded-[1.5rem] sm:rounded-[1.7rem] overflow-hidden bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                            >
+                              <LazyImage
+                                src={item.photoUrl}
+                                alt={item.title}
+                                imgWidth={1400}
+                                eager={isFront || depth === 1}
+                                fallbackType="sport"
+                                fallbackName={item.title}
+                                wrapperClassName="w-full h-full pointer-events-none"
+                                className="w-full h-full object-cover pointer-events-none select-none"
+                              />
+                              <div
+                                aria-hidden="true"
+                                className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-slate-950/78 via-slate-950/28 to-transparent pointer-events-none"
+                              />
+                              <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5 flex items-end justify-between gap-3 text-white pointer-events-none">
+                                <div className="min-w-0">
+                                  <p className="font-mono-tabular text-xs font-semibold text-blue-200">
+                                    {item.year}
+                                  </p>
+                                  <p className="font-display text-lg sm:text-2xl font-semibold leading-tight truncate">
+                                    {item.title}
+                                  </p>
+                                </div>
+                                <span className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white/20 backdrop-blur-md border border-white/35 shrink-0">
+                                  <Maximize2 className="w-4 h-4" aria-hidden="true" />
+                                </span>
+                              </div>
+                            </div>
+                          </motion.div>
+                        );
+                      })}
+                  </AnimatePresence>
+                </div>
+
+                {/* Sleek position dots below the enlarged tilted deck */}
+                {total > 1 && (
+                  <div
+                    className="pt-4 flex items-center justify-center gap-1.5 flex-wrap max-w-[360px]"
+                    aria-label="Achievement card position"
+                  >
+                    {orderedAchievements.slice(0, Math.min(total, 12)).map((item, idx) => {
+                      const isActive = idx === frontIndex % Math.min(total, 12);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-label={`Show achievement ${idx + 1}: ${item.title}`}
+                          onClick={() => {
+                            setExitDirection(idx >= frontIndex ? 1 : -1);
+                            setFrontIndex(idx);
+                            dragX.set(0);
+                          }}
+                          className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                            isActive
+                              ? 'w-7 bg-blue-700'
+                              : 'w-1.5 bg-slate-300 hover:bg-slate-400'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          {remainingAchievements > 0 && (
-            <div className="mt-10 flex justify-center">
-              <button
-                type="button"
-                data-testid="achievements-show-more-btn"
-                onClick={() => setVisibleCount((prev) => prev + INITIAL_ACHIEVEMENT_COUNT)}
-                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full glass-surface-strong border border-white/90 text-sm font-semibold text-slate-900 shadow-[0_10px_24px_-10px_rgba(15,23,42,0.18)] hover:bg-white hover:text-blue-800 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-              >
-                Show More Achievements
-                <span className="font-mono-tabular text-xs font-medium text-slate-500">
-                  ({remainingAchievements} more)
-                </span>
-              </button>
-            </div>
-          )}
-          </>
-        )}
+        </div>
       </div>
 
       {/* Achievement Photo Lightbox Popup */}
@@ -222,23 +472,21 @@ export function AchievementsSection({
               <LazyImage
                 src={activeItem.photoUrl}
                 alt={activeItem.title}
-                imgWidth={1600}
+                imgWidth={1800}
                 fallbackType="sport"
                 fallbackName={activeItem.title}
                 wrapperClassName="w-full"
                 loadingMinHeightClass="min-h-[260px] sm:min-h-[380px]"
                 className="block w-full h-auto max-h-[75vh] object-contain mx-auto bg-slate-950/5"
               />
-              {orderedAchievements.length > 1 && (
+              {total > 1 && (
                 <>
                   <button
                     type="button"
                     aria-label="Previous achievement photo"
                     onClick={() =>
                       setActiveIndex((prev) =>
-                        prev === null
-                          ? null
-                          : getPrevLightboxIndex(prev, orderedAchievements.length)
+                        prev === null ? null : getPrevLightboxIndex(prev, total)
                       )
                     }
                     className="absolute left-3 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/55 hover:bg-slate-950/80 text-white backdrop-blur-md border border-white/40 transition-colors cursor-pointer"
@@ -250,9 +498,7 @@ export function AchievementsSection({
                     aria-label="Next achievement photo"
                     onClick={() =>
                       setActiveIndex((prev) =>
-                        prev === null
-                          ? null
-                          : getNextLightboxIndex(prev, orderedAchievements.length)
+                        prev === null ? null : getNextLightboxIndex(prev, total)
                       )
                     }
                     className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/55 hover:bg-slate-950/80 text-white backdrop-blur-md border border-white/40 transition-colors cursor-pointer"
@@ -264,24 +510,26 @@ export function AchievementsSection({
             </div>
 
             <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1.5 min-w-0">
+              <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                   <span className="font-mono-tabular font-semibold text-blue-800">
                     {activeItem.year}
                   </span>
-                  {orderedAchievements.length > 1 && (
+                  {total > 1 && (
                     <>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-tabular">
-                        {activeIndex + 1} / {orderedAchievements.length}
+                        {activeIndex + 1} / {total}
                       </span>
                     </>
                   )}
                 </div>
                 {activeItem.description && (
-                  <p className="text-sm sm:text-base text-slate-700 leading-relaxed whitespace-pre-line">
-                    {activeItem.description}
-                  </p>
+                  <ExpandableDescription
+                    text={activeItem.description}
+                    resetKey={activeItem.id}
+                    testIdPrefix="achievement-description"
+                  />
                 )}
               </div>
 

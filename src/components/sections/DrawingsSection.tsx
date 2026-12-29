@@ -17,6 +17,7 @@ import {
   parseVideoSource,
   resolveVideoThumbnailUrl,
 } from '../../utils/portalLogic';
+import { ExpandableDescription } from '../ui/ExpandableDescription';
 import { GlassModal } from '../ui/GlassModal';
 import { LazyImage } from '../ui/LazyImage';
 
@@ -449,7 +450,7 @@ export function DrawingsSection({ drawings, loading }: DrawingsSectionProps) {
             </div>
 
             <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1.5 min-w-0">
+              <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                   <span className="font-semibold text-blue-800">
                     {activeItem.mediaType === 'video' ? 'Drawing Video' : 'Drawing Photo'}
@@ -478,9 +479,11 @@ export function DrawingsSection({ drawings, loading }: DrawingsSectionProps) {
                   )}
                 </div>
                 {activeItem.description && (
-                  <p className="text-sm sm:text-base text-slate-700 leading-relaxed whitespace-pre-line">
-                    {activeItem.description}
-                  </p>
+                  <ExpandableDescription
+                    text={activeItem.description}
+                    resetKey={activeItem.id}
+                    testIdPrefix="drawing-description"
+                  />
                 )}
               </div>
 

@@ -13,6 +13,7 @@ import {
 import type { CollegeVideo } from '../../types/portal';
 import { downloadMediaFile } from '../../utils/downloadMedia';
 import { parseVideoSource, resolveVideoThumbnailUrl, sortVideos } from '../../utils/portalLogic';
+import { ExpandableDescription } from '../ui/ExpandableDescription';
 import { GlassModal } from '../ui/GlassModal';
 import { LazyImage } from '../ui/LazyImage';
 
@@ -21,11 +22,11 @@ interface VideosSectionProps {
   loading: boolean;
 }
 
-const INITIAL_VIDEO_COUNT = 9;
+const INITIAL_REEL_COUNT = 6;
 
 export function VideosSection({ videos, loading }: VideosSectionProps) {
   const prefersReducedMotion = useReducedMotion();
-  const [visibleCount, setVisibleCount] = useState(INITIAL_VIDEO_COUNT);
+  const [visibleReelCount, setVisibleReelCount] = useState(INITIAL_REEL_COUNT);
   const [activeVideo, setActiveVideo] = useState<CollegeVideo | null>(null);
   const [fullScreenVideo, setFullScreenVideo] = useState<CollegeVideo | null>(null);
   const [modalVideoError, setModalVideoError] = useState(false);
@@ -34,11 +35,19 @@ export function VideosSection({ videos, loading }: VideosSectionProps) {
   const fullScreenVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const orderedVideos = useMemo(() => sortVideos(videos), [videos]);
-  const visibleVideos = useMemo(
-    () => orderedVideos.slice(0, visibleCount),
-    [orderedVideos, visibleCount]
+  const featuredVideo = orderedVideos[0] ?? null;
+  const featuredSource = useMemo(
+    () => (featuredVideo ? parseVideoSource(featuredVideo.videoUrl) : null),
+    [featuredVideo]
   );
-  const remainingVideos = Math.max(0, orderedVideos.length - visibleVideos.length);
+  const featuredPoster = featuredVideo ? resolveVideoThumbnailUrl(featuredVideo) : undefined;
+
+  const remainingList = useMemo(() => orderedVideos.slice(1), [orderedVideos]);
+  const visibleReels = useMemo(
+    () => remainingList.slice(0, visibleReelCount),
+    [remainingList, visibleReelCount]
+  );
+  const hiddenReelCount = Math.max(0, remainingList.length - visibleReels.length);
 
   useEffect(() => {
     setModalVideoError(false);
@@ -127,185 +136,349 @@ export function VideosSection({ videos, loading }: VideosSectionProps) {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 'some' }}
           transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-          className="max-w-2xl space-y-2.5 sm:space-y-3 mb-10 sm:mb-12"
+          className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10 sm:mb-12"
         >
-          <p className="text-[11px] sm:text-xs font-medium uppercase tracking-widest text-blue-800">
-            Campus Films &amp; Highlights
-          </p>
-          <h2 className="font-display section-headline-single font-semibold text-slate-950">
-            Event Video Archive
-          </h2>
-          <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            Watch and save highlights from our Annual Day, sports championships, cultural celebrations, and school life. Tap the Full View icon to watch full screen.
-          </p>
+          <div className="max-w-2xl space-y-2.5 sm:space-y-3">
+            <p className="text-[11px] sm:text-xs font-medium uppercase tracking-widest text-blue-800">
+              Campus Cinema &amp; Highlights
+            </p>
+            <h2 className="font-display section-headline-single font-semibold text-slate-950">
+              Event Video Archive
+            </h2>
+            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+              Watch featured school screenings and browse numbered campus film reels in crisp HD—tap any reel to watch or save.
+            </p>
+          </div>
+          {!loading && orderedVideos.length > 0 && (
+            <p className="font-mono-tabular text-xs uppercase tracking-[0.16em] text-slate-500 shrink-0">
+              {String(orderedVideos.length).padStart(2, '0')} Films Archived
+            </p>
+          )}
         </motion.div>
 
         {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <div
-                key={i}
-                className="rounded-3xl overflow-hidden border border-slate-200/70 bg-white/85 shadow-sm"
-              >
-                <div className="aspect-video w-full skeleton-shimmer" />
-                <div className="p-5 space-y-3">
-                  <div className="h-5 w-3/4 rounded-lg skeleton-shimmer" />
-                  <div className="h-3.5 w-full rounded-md skeleton-shimmer" />
-                  <div className="h-3.5 w-2/3 rounded-md skeleton-shimmer" />
-                </div>
+          <div className="space-y-8">
+            <div className="rounded-[2rem] overflow-hidden bg-slate-950/90 border border-slate-800 grid grid-cols-1 lg:grid-cols-12">
+              <div className="lg:col-span-7 aspect-video skeleton-shimmer opacity-25" />
+              <div className="lg:col-span-5 p-8 space-y-4">
+                <div className="h-4 w-28 rounded skeleton-shimmer opacity-25" />
+                <div className="h-8 w-4/5 rounded skeleton-shimmer opacity-25" />
+                <div className="h-4 w-full rounded skeleton-shimmer opacity-25" />
               </div>
-            ))}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="rounded-3xl overflow-hidden bg-white border border-slate-200/80 shadow-sm">
+                  <div className="aspect-video w-full skeleton-shimmer" />
+                  <div className="p-4 space-y-2">
+                    <div className="h-5 w-3/4 rounded skeleton-shimmer" />
+                    <div className="h-3.5 w-1/2 rounded skeleton-shimmer" />
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
-        ) : orderedVideos.length === 0 ? (
+        ) : !featuredVideo || !featuredSource ? (
           <div className="glass-surface rounded-3xl p-12 text-center text-slate-600">
             No school event videos published yet.
           </div>
         ) : (
-          <>
-          <div
-            className={`grid gap-6 sm:gap-8 ${
-              orderedVideos.length === 1
-                ? 'grid-cols-1 max-w-lg mx-auto'
-                : orderedVideos.length === 2
-                  ? 'grid-cols-1 md:grid-cols-2 max-w-4xl mx-auto'
-                  : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
-            }`}
-            data-testid="videos-grid"
-          >
-            {visibleVideos.map((vid, idx) => {
-              const parsed = parseVideoSource(vid.videoUrl);
-              const posterUrl = resolveVideoThumbnailUrl(vid);
-
-              return (
-                <motion.article
-                  key={vid.id}
-                  initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true, amount: 'some' }}
-                  transition={{
-                    duration: 0.4,
-                    delay: (idx % 3) * 0.04,
-                    ease: [0.16, 1, 0.3, 1],
-                  }}
-                  className="group flex flex-col"
-                >
-                  <div className="w-full h-full flex flex-col text-left rounded-3xl overflow-hidden glass-surface-strong border border-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,1),0_18px_36px_-14px_rgba(15,23,42,0.18),0_6px_14px_-6px_rgba(15,23,42,0.08)] transition-[transform,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1.5 hover:shadow-[0_26px_46px_-14px_rgba(15,23,42,0.24)] active:scale-[0.99]">
-                    <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
-                      <button
-                        type="button"
-                        onClick={() => setActiveVideo(vid)}
-                        aria-label={`Play video: ${vid.title}`}
-                        className="absolute inset-0 w-full h-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 cursor-pointer"
-                      >
-                        {posterUrl ? (
-                          <LazyImage
-                            src={posterUrl}
-                            alt={`${vid.title} video thumbnail`}
-                            fallbackType="event"
-                            fallbackName={vid.eventName}
-                            wrapperClassName="w-full h-full"
-                            className="w-full h-full object-cover opacity-95 group-hover:scale-105 group-hover:opacity-100 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
-                          />
-                        ) : parsed.kind === 'direct' ? (
-                          <video
-                            src={`${parsed.srcUrl}#t=0.5`}
-                            preload="metadata"
-                            muted
-                            playsInline
-                            className="w-full h-full object-cover opacity-95 group-hover:scale-105 group-hover:opacity-100 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none"
-                          />
-                        ) : (
-                          <LazyImage
-                            src={undefined}
-                            alt={`${vid.title} video thumbnail`}
-                            fallbackType="event"
-                            fallbackName={vid.eventName}
-                            wrapperClassName="w-full h-full"
-                            className="w-full h-full object-cover opacity-95 group-hover:scale-105 group-hover:opacity-100 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
-                          />
-                        )}
-                        <div
-                          className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-slate-950/20 to-transparent"
-                          aria-hidden="true"
-                        />
-
-                        {/* Centered Glass Play Button */}
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-0 flex items-center justify-center"
-                        >
-                          <span className="w-14 h-14 rounded-full bg-white/95 sm:bg-white/85 sm:backdrop-blur-md border border-white text-slate-950 flex items-center justify-center shadow-[0_12px_24px_-8px_rgba(15,23,42,0.42)] group-hover:scale-110 group-hover:bg-blue-700 group-hover:text-white group-hover:border-blue-600 transition-all duration-300">
-                            <Play className="w-5 h-5 fill-current ml-0.5" />
-                          </span>
-                        </span>
-                      </button>
-
-                      <div className="pointer-events-none absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-950/80 sm:bg-slate-950/65 sm:backdrop-blur-md text-white text-[11px] font-medium">
-                        <Film className="w-3 h-3" aria-hidden="true" />
-                        <span>{vid.eventName}</span>
-                      </div>
-
-                      {/* Round Glass Full View Icon Button (matches Academic Results) */}
-                      <button
-                        type="button"
-                        data-testid={`open-video-card-fullscreen-btn-${idx}`}
-                        aria-label={`Full view video: ${vid.title}`}
-                        title="Full Video"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openFullVideo(vid);
-                        }}
-                        className="absolute bottom-3 left-3 z-20 inline-flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/50 hover:bg-slate-950/78 text-white backdrop-blur-2xl border border-white/60 shadow-[0_10px_28px_rgba(15,23,42,0.42),inset_0_1px_0_rgba(255,255,255,0.65)] transition-all duration-200 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer"
-                      >
-                        <Maximize2 className="w-[17px] h-[17px]" aria-hidden="true" />
-                      </button>
-
-                      <div className="pointer-events-none absolute bottom-3 right-3 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/90 text-slate-900 font-mono-tabular text-[11px] font-semibold">
-                        <Calendar className="w-3 h-3 text-blue-700" aria-hidden="true" />
-                        <span>{vid.year}</span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setActiveVideo(vid)}
-                      className="p-5 flex-1 flex flex-col justify-between gap-2 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+          <div className="space-y-10 sm:space-y-12" data-testid="videos-grid">
+            {/* Featured Screening Theater Showcase (#01) */}
+            <motion.article
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+              className="group relative"
+              data-testid="featured-video-card"
+            >
+              <div className="grid grid-cols-1 lg:grid-cols-12 rounded-[2rem] overflow-hidden bg-gradient-to-br from-slate-950 via-[#0e172a] to-[#13203b] border border-slate-800/90 shadow-[0_32px_70px_-24px_rgba(15,23,42,0.52),inset_0_1px_0_rgba(255,255,255,0.12)]">
+                {/* Left Widescreen Preview Stage */}
+                <div className="lg:col-span-7 relative aspect-video lg:aspect-auto lg:min-h-[340px] overflow-hidden bg-black">
+                  <button
+                    type="button"
+                    onClick={() => setActiveVideo(featuredVideo)}
+                    aria-label={`Play video: ${featuredVideo.title}`}
+                    className="absolute inset-0 w-full h-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400"
+                  >
+                    {featuredPoster ? (
+                      <LazyImage
+                        src={featuredPoster}
+                        alt={`${featuredVideo.title} featured screening`}
+                        imgWidth={1280}
+                        fallbackType="event"
+                        fallbackName={featuredVideo.eventName}
+                        wrapperClassName="w-full h-full"
+                        className="w-full h-full object-cover opacity-90 group-hover:scale-105 group-hover:opacity-100 transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                      />
+                    ) : featuredSource.kind === 'direct' ? (
+                      <video
+                        src={`${featuredSource.srcUrl}#t=0.5`}
+                        preload="metadata"
+                        muted
+                        playsInline
+                        className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-700 pointer-events-none"
+                      />
+                    ) : (
+                      <LazyImage
+                        src={undefined}
+                        alt={`${featuredVideo.title} featured screening`}
+                        fallbackType="event"
+                        fallbackName={featuredVideo.eventName}
+                        wrapperClassName="w-full h-full"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-tr from-slate-950/70 via-slate-950/15 to-transparent"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-0 flex items-center justify-center"
                     >
-                      <h3 className="font-display text-xl font-semibold text-slate-950 leading-snug group-hover:text-blue-900 transition-colors">
-                        {vid.title}
-                      </h3>
-                      {vid.description && (
-                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-2">
-                          {vid.description}
-                        </p>
-                      )}
-                    </button>
+                      <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white/90 text-slate-950 flex items-center justify-center shadow-[0_18px_38px_-10px_rgba(0,0,0,0.65)] group-hover:scale-110 group-hover:bg-blue-600 group-hover:text-white transition-all duration-300">
+                        <Play className="w-7 h-7 fill-current ml-1" />
+                      </span>
+                    </span>
+                  </button>
+
+                  {/* Top-left subtle cinema reel index */}
+                  <div className="pointer-events-none absolute top-4 left-4 flex items-center gap-2 text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-white/95 bg-slate-950/65 backdrop-blur-md px-3 py-1 rounded-full border border-white/20">
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" aria-hidden="true" />
+                    <span>01 · Featured</span>
+                  </div>
+                </div>
+
+                {/* Right Cinema Details Panel */}
+                <div className="lg:col-span-5 p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-6 text-white">
+                  <div className="space-y-3.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-blue-200/90 font-medium">
+                      <Film className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{featuredVideo.eventName}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-tabular">{featuredVideo.year}</span>
+                    </div>
+                    <h3 className="font-display text-2xl sm:text-3xl font-semibold leading-snug text-white">
+                      {featuredVideo.title}
+                    </h3>
+                    {featuredVideo.description && (
+                      <p className="text-sm text-slate-300/90 leading-relaxed line-clamp-3">
+                        {featuredVideo.description}
+                      </p>
+                    )}
                   </div>
 
-                  <div
-                    aria-hidden="true"
-                    className="floating-ground-shadow mx-auto w-3/4 h-3 -mt-1 rounded-full pointer-events-none"
-                  />
-                </motion.article>
-              );
-            })}
+                  <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveVideo(featuredVideo)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white text-slate-950 hover:bg-blue-50 text-xs sm:text-sm font-semibold shadow-lg transition-all hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                      Watch Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openFullVideo(featuredVideo)}
+                      aria-label={`Full view video: ${featuredVideo.title}`}
+                      title="Full Video"
+                      className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-white/12 hover:bg-white/22 text-white border border-white/25 backdrop-blur-md transition-all hover:scale-105 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      <Maximize2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    {featuredSource.kind === 'direct' ? (
+                      <button
+                        type="button"
+                        disabled={downloadingId === featuredVideo.id}
+                        onClick={() => handleDownloadVideo(featuredVideo, featuredSource.srcUrl)}
+                        aria-label={`Download HD video: ${featuredVideo.title}`}
+                        title="Download HD"
+                        className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white border border-blue-400/40 shadow-md transition-all hover:scale-105 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      >
+                        <Download className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    ) : featuredSource.kind === 'youtube' || featuredSource.kind === 'vimeo' ? (
+                      <a
+                        href={featuredVideo.videoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open HD video: ${featuredVideo.title}`}
+                        title="Open HD Video"
+                        className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-blue-600 hover:bg-blue-500 text-white border border-blue-400/40 shadow-md transition-all hover:scale-105"
+                      >
+                        <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+              <div
+                aria-hidden="true"
+                className="floating-ground-shadow mx-auto w-[86%] h-4 -mt-1 rounded-full pointer-events-none"
+              />
+            </motion.article>
+
+            {/* Remaining Videos: Numbered Cinema Reel Grid */}
+            {visibleReels.length > 0 && (
+              <div className="space-y-6">
+                <div className="flex items-center gap-4">
+                  <span className="h-px flex-1 bg-gradient-to-r from-transparent via-slate-300 to-transparent" aria-hidden="true" />
+                  <p className="font-mono-tabular text-[11px] uppercase tracking-[0.2em] text-slate-500 shrink-0">
+                    More Campus Reels
+                  </p>
+                  <span className="h-px flex-1 bg-gradient-to-r from-transparent via-slate-300 to-transparent" aria-hidden="true" />
+                </div>
+
+                <div
+                  className={`grid gap-6 sm:gap-7 ${
+                    visibleReels.length === 1
+                      ? 'grid-cols-1 max-w-md mx-auto'
+                      : visibleReels.length === 2
+                        ? 'grid-cols-1 md:grid-cols-2 max-w-4xl mx-auto'
+                        : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+                  }`}
+                >
+                  {visibleReels.map((vid, idx) => {
+                    const parsed = parseVideoSource(vid.videoUrl);
+                    const posterUrl = resolveVideoThumbnailUrl(vid);
+                    const reelNumber = String(idx + 2).padStart(2, '0');
+
+                    return (
+                      <motion.article
+                        key={vid.id}
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: 'some' }}
+                        transition={{
+                          duration: 0.42,
+                          delay: (idx % 3) * 0.05,
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        className="group flex flex-col"
+                      >
+                        <div className="w-full h-full flex flex-col rounded-3xl overflow-hidden bg-slate-950 p-1.5 border border-slate-800/90 shadow-[0_22px_44px_-18px_rgba(15,23,42,0.40)] transition-[transform,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1.5 hover:shadow-[0_30px_56px_-18px_rgba(15,23,42,0.52)]">
+                          <div className="relative aspect-video w-full overflow-hidden rounded-[1.25rem] bg-slate-900">
+                            <button
+                              type="button"
+                              onClick={() => setActiveVideo(vid)}
+                              aria-label={`Play video: ${vid.title}`}
+                              className="absolute inset-0 w-full h-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400"
+                            >
+                              {posterUrl ? (
+                                <LazyImage
+                                  src={posterUrl}
+                                  alt={`${vid.title} video thumbnail`}
+                                  imgWidth={800}
+                                  fallbackType="event"
+                                  fallbackName={vid.eventName}
+                                  wrapperClassName="w-full h-full"
+                                  className="w-full h-full object-cover opacity-90 group-hover:scale-105 group-hover:opacity-100 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                                />
+                              ) : parsed.kind === 'direct' ? (
+                                <video
+                                  src={`${parsed.srcUrl}#t=0.5`}
+                                  preload="metadata"
+                                  muted
+                                  playsInline
+                                  className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-500 pointer-events-none"
+                                />
+                              ) : (
+                                <LazyImage
+                                  src={undefined}
+                                  alt={`${vid.title} video thumbnail`}
+                                  fallbackType="event"
+                                  fallbackName={vid.eventName}
+                                  wrapperClassName="w-full h-full"
+                                  className="w-full h-full object-cover"
+                                />
+                              )}
+                              <div
+                                aria-hidden="true"
+                                className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/15 to-transparent"
+                              />
+                              <span
+                                aria-hidden="true"
+                                className="absolute inset-0 flex items-center justify-center"
+                              >
+                                <span className="w-12 h-12 rounded-full bg-white/90 text-slate-950 flex items-center justify-center shadow-lg group-hover:scale-110 group-hover:bg-blue-600 group-hover:text-white transition-all duration-300">
+                                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                                </span>
+                              </span>
+                            </button>
+
+                            <span className="pointer-events-none absolute top-2.5 left-2.5 font-mono-tabular text-[10px] font-semibold tracking-wider text-white/95 bg-slate-950/70 backdrop-blur-md px-2 py-0.5 rounded-full border border-white/15">
+                              {reelNumber}
+                            </span>
+
+                            <button
+                              type="button"
+                              data-testid={`open-video-card-fullscreen-btn-${idx + 1}`}
+                              aria-label={`Full view video: ${vid.title}`}
+                              title="Full Video"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openFullVideo(vid);
+                              }}
+                              className="absolute bottom-2.5 right-2.5 z-20 inline-flex items-center justify-center w-8 h-8 rounded-full bg-slate-950/65 hover:bg-blue-600 text-white backdrop-blur-md border border-white/30 transition-all hover:scale-105 cursor-pointer"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveVideo(vid)}
+                            className="p-4 flex-1 flex flex-col justify-between gap-2 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400 rounded-b-[1.25rem]"
+                          >
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-blue-200/80">
+                                <span className="truncate font-medium">{vid.eventName}</span>
+                                <span className="font-mono-tabular inline-flex items-center gap-1 shrink-0 text-slate-400">
+                                  <Calendar className="w-3 h-3" aria-hidden="true" />
+                                  {vid.year}
+                                </span>
+                              </div>
+                              <h3 className="font-display text-lg font-semibold text-white leading-snug group-hover:text-blue-200 transition-colors">
+                                {vid.title}
+                              </h3>
+                            </div>
+                            {vid.description && (
+                              <p className="text-xs text-slate-400 leading-relaxed line-clamp-2">
+                                {vid.description}
+                              </p>
+                            )}
+                          </button>
+                        </div>
+
+                        <div
+                          aria-hidden="true"
+                          className="floating-ground-shadow mx-auto w-3/4 h-3 -mt-0.5 rounded-full pointer-events-none"
+                        />
+                      </motion.article>
+                    );
+                  })}
+                </div>
+
+                {hiddenReelCount > 0 && (
+                  <div className="pt-2 flex justify-center">
+                    <button
+                      type="button"
+                      data-testid="videos-show-more-btn"
+                      onClick={() => setVisibleReelCount((prev) => prev + INITIAL_REEL_COUNT)}
+                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full glass-surface-strong border border-white/90 text-sm font-semibold text-slate-900 shadow-[0_10px_24px_-10px_rgba(15,23,42,0.18)] hover:bg-white hover:text-blue-800 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                    >
+                      Show More Reels
+                      <span className="font-mono-tabular text-xs font-medium text-slate-500">
+                        ({hiddenReelCount} more)
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          {remainingVideos > 0 && (
-            <div className="mt-10 flex justify-center">
-              <button
-                type="button"
-                data-testid="videos-show-more-btn"
-                onClick={() => setVisibleCount((prev) => prev + INITIAL_VIDEO_COUNT)}
-                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full glass-surface-strong border border-white/90 text-sm font-semibold text-slate-900 shadow-[0_10px_24px_-10px_rgba(15,23,42,0.18)] hover:bg-white hover:text-blue-800 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-              >
-                Show More Videos
-                <span className="font-mono-tabular text-xs font-medium text-slate-500">
-                  ({remainingVideos} more)
-                </span>
-              </button>
-            </div>
-          )}
-          </>
         )}
       </div>
 
@@ -407,9 +580,11 @@ export function VideosSection({ videos, loading }: VideosSectionProps) {
             </div>
 
             {activeVideo.description && (
-              <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
-                {activeVideo.description}
-              </p>
+              <ExpandableDescription
+                text={activeVideo.description}
+                resetKey={activeVideo.id}
+                testIdPrefix="video-description"
+              />
             )}
           </div>
         )}
@@ -421,7 +596,7 @@ export function VideosSection({ videos, loading }: VideosSectionProps) {
           <AnimatePresence>
             {fullScreenVideo && fullScreenSource && (
               <motion.div
-                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0 }}
+                initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
