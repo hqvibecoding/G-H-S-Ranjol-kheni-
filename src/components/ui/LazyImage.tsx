@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { Award, BookOpen, Calendar, GraduationCap, Image as ImageIcon } from 'lucide-react';
-import { optimizeCloudinaryUrl } from '../../utils/portalLogic';
+import { buildCloudinarySrcSet, optimizeCloudinaryUrl } from '../../utils/portalLogic';
+
+// Avoid retrying known 404/broken image URLs during scrolling, filtering, or re-renders
+const failedImageUrlCache = new Set<string>();
 
 interface ThemePalette {
   bgFrom: string;
@@ -209,6 +212,8 @@ interface LazyImageProps {
   eager?: boolean;
   priority?: 'high' | 'auto' | 'low';
   imgWidth?: number;
+  sizes?: string;
+  loadingMinHeightClass?: string;
 }
 
 export function LazyImage({
@@ -222,37 +227,68 @@ export function LazyImage({
   eager = false,
   priority,
   imgWidth,
+  sizes,
+  loadingMinHeightClass = '',
 }: LazyImageProps) {
   const imgRef = React.useRef<HTMLImageElement | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [errored, setErrored] = useState(false);
+  const isPortrait = fallbackType === 'faculty' || fallbackType === 'student';
 
-  const defaultWidth =
-    fallbackType === 'faculty' || fallbackType === 'student'
-      ? 420
-      : fallbackType === 'campus'
-      ? 1440
-      : 840;
+  const defaultWidth = isPortrait ? 380 : fallbackType === 'campus' ? 1280 : 720;
+  const transformOpts = {
+    crop: isPortrait ? ('thumb' as const) : ('limit' as const),
+    gravity: isPortrait ? ('face' as const) : undefined,
+  };
+  const rawSrc = (src ?? '').trim();
   const resolvedSrc = optimizeCloudinaryUrl(src, {
     width: imgWidth ?? defaultWidth,
-    crop: fallbackType === 'faculty' || fallbackType === 'student' ? 'thumb' : 'limit',
-    gravity: fallbackType === 'faculty' || fallbackType === 'student' ? 'face' : undefined,
+    ...transformOpts,
   });
 
+  const responsiveWidths = isPortrait
+    ? [200, 360, 480]
+    : fallbackType === 'campus'
+      ? [640, 960, 1280]
+      : [360, 640, 960];
+
+  const resolvedSrcSet = buildCloudinarySrcSet(src, responsiveWidths, transformOpts);
+  const resolvedSizes =
+    sizes ??
+    (isPortrait
+      ? '(max-width: 640px) 160px, 240px'
+      : fallbackType === 'campus'
+        ? '100vw'
+        : '(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 420px');
+
+  const canFallbackToRaw = Boolean(rawSrc && resolvedSrc && rawSrc !== resolvedSrc);
+  const [useRawFallback, setUseRawFallback] = useState(false);
+  const activeSrc = useRawFallback ? rawSrc : resolvedSrc;
+  const activeSrcSet = useRawFallback ? undefined : resolvedSrcSet;
+
+  const [loaded, setLoaded] = useState(false);
+  const [errored, setErrored] = useState(() =>
+    Boolean(rawSrc && failedImageUrlCache.has(rawSrc))
+  );
+
   React.useLayoutEffect(() => {
-    setErrored(false);
+    const alreadyFailed = Boolean(rawSrc && failedImageUrlCache.has(rawSrc));
+    setUseRawFallback(false);
+    setErrored(alreadyFailed);
+    if (alreadyFailed) {
+      setLoaded(false);
+      return;
+    }
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
       setLoaded(true);
     } else {
       setLoaded(false);
     }
-  }, [resolvedSrc]);
+  }, [rawSrc, resolvedSrc]);
 
-  const hasValidSrc = Boolean(resolvedSrc && resolvedSrc.trim().length > 0);
+  const hasValidSrc = Boolean(activeSrc && activeSrc.length > 0);
 
   if (!hasValidSrc || errored) {
-    if (fallbackType === 'faculty' || fallbackType === 'student') {
+    if (isPortrait) {
       return (
         <div className={wrapperClassName}>
           <EditorialAvatarFallback
@@ -276,10 +312,15 @@ export function LazyImage({
   }
 
   const resolvedPriority = priority ?? (eager ? 'auto' : 'low');
+  const skipFadeDelay = eager && resolvedPriority === 'high';
 
   return (
-    <div className={`relative img-perf-contain ${wrapperClassName}`}>
-      {!loaded && (
+    <div
+      className={`relative img-perf-contain ${wrapperClassName} ${
+        !loaded && !skipFadeDelay && loadingMinHeightClass ? loadingMinHeightClass : ''
+      }`}
+    >
+      {!loaded && !skipFadeDelay && (
         <div
           className="absolute inset-0 skeleton-shimmer flex items-center justify-center"
           aria-hidden="true"
@@ -289,17 +330,28 @@ export function LazyImage({
       )}
       <img
         ref={imgRef}
-        src={resolvedSrc}
+        src={activeSrc}
+        srcSet={activeSrcSet}
+        sizes={activeSrcSet ? resolvedSizes : undefined}
         alt={alt}
         loading={eager ? 'eager' : 'lazy'}
-        decoding="async"
+        decoding={skipFadeDelay ? 'sync' : 'async'}
         fetchPriority={resolvedPriority}
         referrerPolicy="no-referrer"
         onLoad={() => setLoaded(true)}
-        onError={() => setErrored(true)}
-        className={`${className} transition-opacity duration-200 ${
-          loaded ? 'opacity-100' : 'opacity-0'
-        }`}
+        onError={() => {
+          if (!useRawFallback && canFallbackToRaw) {
+            setUseRawFallback(true);
+            return;
+          }
+          if (rawSrc) failedImageUrlCache.add(rawSrc);
+          setErrored(true);
+        }}
+        className={
+          skipFadeDelay
+            ? className
+            : `${className} transition-opacity duration-150 ${loaded ? 'opacity-100' : 'opacity-0'}`
+        }
       />
     </div>
   );

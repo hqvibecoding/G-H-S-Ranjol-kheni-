@@ -7,6 +7,7 @@ import {
   BookOpen,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   CloudUpload,
   Database,
   Edit3,
@@ -15,12 +16,14 @@ import {
   LogIn,
   LogOut,
   Milestone,
+  Palette,
   Plus,
   Save,
   Settings,
   Shield,
   ShieldCheck,
   Trash2,
+  Trophy,
 } from 'lucide-react';
 import {
   auth,
@@ -29,11 +32,14 @@ import {
 import {
   checkFirebaseStorageBucket,
   checkIsAdminUser,
-  checkServerCloudinaryStatus,
-  cleanupReplacedCloudinaryUrls,
+  checkServerCloudinaryStatusDetailed,
   clearAllDemoData,
+  collectMediaUrls,
   createEventCategory,
   deleteAcademicResult,
+  deleteAchievement,
+  deleteCloudinaryAssets,
+  deleteDrawing,
   deleteEvent,
   deleteEventCategory,
   deleteFaculty,
@@ -43,13 +49,18 @@ import {
   initializeCloudExcludingRecord,
   initializeDatabaseWithSampleData,
   saveCollegeInfo,
+  saveOfficialHistoryBatch,
   upsertAcademicResult,
+  upsertAchievement,
+  upsertDrawing,
   upsertEvent,
   upsertFaculty,
+  updateFacultyDisplayOrders,
   upsertSport,
   upsertTimeline,
   upsertVideo,
   uploadPortalImage,
+  type CloudinaryCleanupResult,
   type DeletableCollection,
 } from '../../services/portalService';
 import type {
@@ -67,9 +78,17 @@ import {
   DEFAULT_EVENT_CATEGORIES,
   SPORT_OPTIONS,
   STAFF_ROLES,
+  TEACHER_SUBJECTS,
   TIMELINE_CATEGORIES,
+  buildOfficialSchoolHistory,
+  computeFacultyOrderUpdates,
   countSampleRecords,
+  formatOrdinalPosition,
   formatPortalErrorMessage,
+  inferSortYear,
+  isPresetTeacherSubject,
+  isTeacherRole,
+  isUrlReferencedInPortal,
   normalizeStaffRole,
   slugifyId,
   sortFacultyByRoleOrder,
@@ -82,6 +101,9 @@ import {
 } from '../../utils/portalLogic';
 import { GlassModal } from '../ui/GlassModal';
 import { LazyImage } from '../ui/LazyImage';
+import { AdminAchievementsTab } from './AdminAchievementsTab';
+import { AdminDrawingsTab } from './AdminDrawingsTab';
+import { AdminFacultyOrderList } from './AdminFacultyOrderList';
 import { AdminHeroPreview } from './AdminHeroPreview';
 import { AdminImageField } from './AdminImageField';
 import { AdminMultiImageField } from './AdminMultiImageField';
@@ -97,6 +119,8 @@ type AdminTab =
   | 'videos'
   | 'results'
   | 'sports'
+  | 'drawings'
+  | 'achievements'
   | 'timeline'
   | 'settings';
 
@@ -134,6 +158,7 @@ export function AdminDashboard({
   } | null>(null);
   const [firebaseBucketExists, setFirebaseBucketExists] = useState<boolean | null>(null);
   const [serverCloudinaryReady, setServerCloudinaryReady] = useState<boolean | null>(null);
+  const [serverCloudinaryDiagnostic, setServerCloudinaryDiagnostic] = useState<string | null>(null);
   const [showStorageSetup, setShowStorageSetup] = useState<boolean>(false);
 
   const [confirmState, setConfirmState] = useState<{
@@ -164,6 +189,7 @@ export function AdminDashboard({
     photoUrl: '',
     displayOrder: 1,
   });
+  const [facultyRuleAlert, setFacultyRuleAlert] = useState<string | null>(null);
 
   // Event Form State
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
@@ -175,7 +201,6 @@ export function AdminDashboard({
     coverImageUrl: '',
     galleryUrlsText: '',
   });
-  const [galleryPhotoDraft, setGalleryPhotoDraft] = useState('');
   const [newCategoryName, setNewCategoryName] = useState('');
 
   // Sports Form State
@@ -222,16 +247,18 @@ export function AdminDashboard({
 
   useEffect(() => {
     let active = true;
-    checkServerCloudinaryStatus()
-      .then((ready) => {
+    checkServerCloudinaryStatusDetailed(true)
+      .then((detail) => {
         if (!active) return;
-        setServerCloudinaryReady(ready);
-        if (!ready) {
-          return checkFirebaseStorageBucket().then((exists) => {
-            if (active) setFirebaseBucketExists(exists);
-          });
+        setServerCloudinaryReady(detail.configured);
+        setServerCloudinaryDiagnostic(detail.configured ? null : (detail.reason ?? null));
+        if (detail.configured) {
+          setShowStorageSetup(false);
+          return undefined;
         }
-        return undefined;
+        return checkFirebaseStorageBucket().then((exists) => {
+          if (active) setFirebaseBucketExists(exists);
+        });
       })
       .catch(() => {
         /* ignore probe errors */
@@ -249,9 +276,9 @@ export function AdminDashboard({
     const lower = msg.toLowerCase();
     return (
       lower.includes('not enabled yet') ||
-      lower.includes('timed out') ||
-      lower.includes('upload setup') ||
-      lower.includes('secrets') ||
+      lower.includes('upload setup required') ||
+      lower.includes('cloudinary secrets are not') ||
+      lower.includes('missing in server environment') ||
       lower.includes('storage/bucket-not-found')
     );
   };
@@ -265,10 +292,30 @@ export function AdminDashboard({
 
   const showError = (err: unknown, fallback = 'Action failed.') => {
     const raw = err instanceof Error ? err.message : err ?? fallback;
-    const formatted = formatPortalErrorMessage(raw);
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : undefined;
+    const adminLabel = adminStatus.isAdmin && user?.email ? user.email : undefined;
+    const formatted = formatPortalErrorMessage(raw, adminLabel, hostname);
     showToast('error', formatted);
     if (needsStorageSetup(formatted)) {
       setShowStorageSetup(true);
+      void checkServerCloudinaryStatusDetailed(true).then((detail) => {
+        setServerCloudinaryReady(detail.configured);
+        setServerCloudinaryDiagnostic(detail.configured ? null : (detail.reason ?? null));
+        if (detail.configured) {
+          setShowStorageSetup(false);
+        }
+      });
+    }
+  };
+
+  const handleCopyCurrentDomain = async () => {
+    if (typeof window === 'undefined') return;
+    const host = window.location.hostname;
+    try {
+      await navigator.clipboard.writeText(host);
+      showToast('success', `Copied domain: ${host}`);
+    } catch {
+      showToast('error', `Copy this domain manually: ${host}`);
     }
   };
 
@@ -339,10 +386,43 @@ export function AdminDashboard({
     }
   };
 
+  const discardUnsavedUrl = (url: string) => {
+    const trimmed = url.trim();
+    if (!trimmed) return;
+    // Never delete a live URL referenced by any saved Firestore record until Save succeeds.
+    if (isUrlReferencedInPortal(trimmed, portalData)) return;
+    void deleteCloudinaryAssets([trimmed]);
+  };
+
+  const formatCloudSyncToast = (
+    baseMessage: string,
+    cleanup?: CloudinaryCleanupResult | void,
+    isReplace = false
+  ): { type: 'success' | 'error'; message: string } => {
+    if (!cleanup || cleanup.attempted === 0) {
+      return { type: 'success', message: baseMessage };
+    }
+    if (cleanup.failed > 0 || cleanup.reason) {
+      const detail =
+        cleanup.reason || `${cleanup.failed} old cloud file(s) could not be removed from Cloudinary.`;
+      return {
+        type: 'error',
+        message: `${baseMessage} Cloud cleanup warning: ${detail}`,
+      };
+    }
+    if (isReplace && cleanup.deleted > 0) {
+      return {
+        type: 'success',
+        message: `${baseMessage} Old media removed from Cloudinary.`,
+      };
+    }
+    return { type: 'success', message: baseMessage };
+  };
+
   const deleteWithDemoHandling = async (
     collectionName: DeletableCollection,
     id: string,
-    cloudDelete: () => Promise<void>,
+    cloudDelete: () => Promise<CloudinaryCleanupResult | void>,
     successMessage: string
   ) => {
     if (!adminStatus.isAdmin) {
@@ -350,13 +430,30 @@ export function AdminDashboard({
         'Please sign in with the authorized school Google Admin account to delete items permanently.'
       );
     }
+    let cleanup: CloudinaryCleanupResult | void = undefined;
     if (!portalData.isCloudInitialized) {
+      const list = (portalData[collectionName] ?? []) as Array<{ id: string }>;
+      const targetRecord = list.find((entry) => entry.id === id) as
+        | Record<string, unknown>
+        | undefined;
+      const mediaUrls = collectMediaUrls(targetRecord);
       await initializeCloudExcludingRecord(portalData, collectionName, id);
+      if (mediaUrls.length > 0) {
+        const remainingData = {
+          ...portalData,
+          [collectionName]: list.filter((entry) => entry.id !== id),
+        };
+        const orphaned = mediaUrls.filter((u) => !isUrlReferencedInPortal(u, remainingData));
+        if (orphaned.length > 0) {
+          cleanup = await deleteCloudinaryAssets(orphaned);
+        }
+      }
     } else {
-      await cloudDelete();
+      cleanup = await cloudDelete();
     }
     await onRefreshData(true, true);
-    showToast('success', successMessage);
+    const toastMsg = formatCloudSyncToast(successMessage, cleanup, false);
+    showToast(toastMsg.type, toastMsg.message);
   };
 
   const handleClearAllDemoData = () => {
@@ -374,14 +471,16 @@ export function AdminDashboard({
       onConfirm: async () => {
         setBusyAction('clearDemo');
         try {
-          const removed = await clearAllDemoData(collegeForm);
+          const { removedCount, cleanup } = await clearAllDemoData(collegeForm);
           await onRefreshData(true, true);
-          showToast(
-            'success',
-            removed > 0
-              ? `Removed ${removed} demo items from Database & Cloud.`
-              : 'All demo data cleared. Database is clean.'
+          const toastMsg = formatCloudSyncToast(
+            removedCount > 0
+              ? `Removed ${removedCount} demo items from Database & Cloud.`
+              : 'All demo data cleared. Database is clean.',
+            cleanup,
+            false
           );
+          showToast(toastMsg.type, toastMsg.message);
         } finally {
           setBusyAction(null);
         }
@@ -412,16 +511,27 @@ export function AdminDashboard({
           </div>
 
           {toast && (
-            <p
+            <div
               role="alert"
-              className={`text-xs font-medium rounded-xl px-3.5 py-2.5 text-center border ${
+              className={`text-xs font-medium rounded-xl px-3.5 py-2.5 text-center border space-y-2 ${
                 toast.type === 'error'
                   ? 'text-red-700 bg-red-50 border-red-200'
                   : 'text-emerald-800 bg-emerald-50 border-emerald-200'
               }`}
             >
-              {toast.message}
-            </p>
+              <p className="break-words">{toast.message}</p>
+              {toast.type === 'error' &&
+                toast.message.toLowerCase().includes('authorized domains') &&
+                typeof window !== 'undefined' && (
+                  <button
+                    type="button"
+                    onClick={handleCopyCurrentDomain}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-red-200 text-red-800 text-[11px] font-semibold hover:bg-red-100 transition-colors cursor-pointer"
+                  >
+                    Copy Domain
+                  </button>
+                )}
+            </div>
           )}
 
           <div className="space-y-3 pt-1">
@@ -485,6 +595,8 @@ export function AdminDashboard({
         ? 'Head / HR'
         : role === 'Clerk'
         ? 'Office Clerk'
+        : role === 'Cooking Staff'
+        ? 'Cooking Staff (Mid-Day Meal)'
         : 'Support Staff (Peon)';
     const defaultQualifications = facultyForm.qualifications.trim() || defaultRoleLabel;
     const degrees = facultyForm.degreesText
@@ -493,30 +605,34 @@ export function AdminDashboard({
       .filter(Boolean)
       .slice(0, 10);
 
-    const existing = editingFacultyId
-      ? portalData.faculty.find((f) => f.id === editingFacultyId) ?? null
-      : null;
-
     const payload: FacultyMember = {
       id: editingFacultyId ?? slugifyId('fac', facultyForm.fullName),
       fullName: facultyForm.fullName.trim(),
       subject: facultyForm.subject.trim() || defaultRoleLabel,
       department:
         facultyForm.department.trim() ||
-        (role === 'High School' ? 'High School' : 'School Office'),
+        (role === 'High School'
+          ? 'High School'
+          : role === 'Cooking Staff'
+          ? 'Mid-Day Meal Kitchen'
+          : 'School Office'),
       teachingLevel: role,
       shortIntro: facultyForm.shortIntro.trim(),
       qualifications: defaultQualifications,
       degreesAndCerts: degrees.length > 0 ? degrees : [defaultQualifications],
-      experienceYears: Number.isFinite(Number(facultyForm.experienceYears))
-        ? Number(facultyForm.experienceYears)
-        : 0,
+      experienceYears: Math.min(
+        70,
+        Math.max(0, Math.round(Number(facultyForm.experienceYears) || 0))
+      ),
       achievements: facultyForm.achievements.trim(),
       achievementPhotos: facultyForm.achievementPhotos.slice(0, 6),
       verifiedDetails: facultyForm.verifiedDetails.trim(),
       photoUrl: facultyForm.photoUrl.trim(),
       portraitTheme: 'slate-lapis',
-      displayOrder: Number(facultyForm.displayOrder) || portalData.faculty.length + 1,
+      displayOrder: Math.min(
+        1000,
+        Math.max(0, Math.round(Number(facultyForm.displayOrder) || portalData.faculty.length + 1))
+      ),
       isSample: false,
     };
 
@@ -526,18 +642,26 @@ export function AdminDashboard({
       return;
     }
 
-    const prevUrls = existing
-      ? [existing.photoUrl ?? '', ...(existing.achievementPhotos ?? [])]
-      : [];
-    const nextUrls = [payload.photoUrl ?? '', ...(payload.achievementPhotos ?? [])];
+    const memberId = editingFacultyId ?? slugifyId('fac', facultyForm.fullName);
+    const { targetDisplayOrder, peerUpdates } = computeFacultyOrderUpdates(
+      portalData.faculty,
+      { id: memberId, teachingLevel: role },
+      Number(facultyForm.displayOrder) || 1
+    );
+    const payloadWithOrder: FacultyMember = {
+      ...payload,
+      id: memberId,
+      displayOrder: targetDisplayOrder,
+    };
 
     try {
       setBusyAction('faculty');
-      await upsertFaculty(payload, !editingFacultyId);
-      if (existing) {
-        await cleanupReplacedCloudinaryUrls(prevUrls, nextUrls);
+      const cleanup = await upsertFaculty(payloadWithOrder, !editingFacultyId);
+      if (peerUpdates.length > 0) {
+        await updateFacultyDisplayOrders(peerUpdates);
       }
       await onRefreshData(true, true);
+      const nextCount = portalData.faculty.length + (!editingFacultyId ? 1 : 0);
       setEditingFacultyId(null);
       setFacultyForm({
         fullName: '',
@@ -552,16 +676,71 @@ export function AdminDashboard({
         achievementPhotos: [],
         verifiedDetails: '',
         photoUrl: '',
-        displayOrder: portalData.faculty.length + 2,
+        displayOrder: nextCount + 1,
       });
-      showToast(
-        'success',
+      setFacultyRuleAlert(null);
+      const toastMsg = formatCloudSyncToast(
         editingFacultyId
-          ? 'Teacher/Staff profile updated in Database & Cloud.'
-          : 'Staff profile saved securely.'
+          ? `Teacher/Staff profile updated at position #${targetDisplayOrder}.`
+          : `Staff profile saved at position #${targetDisplayOrder}.`,
+        cleanup,
+        Boolean(editingFacultyId)
       );
+      showToast(toastMsg.type, toastMsg.message);
     } catch (error) {
-      showError(error, 'Failed to save faculty.');
+      const raw = error instanceof Error ? error.message : String(error ?? '');
+      const isPermDenied =
+        raw.toLowerCase().includes('permission') || raw.toLowerCase().includes('insufficient');
+      const descLen = payload.shortIntro.length;
+      if (isPermDenied && adminStatus.isAdmin) {
+        const photoUrl = payload.photoUrl ?? '';
+        const certPhotos = payload.achievementPhotos ?? [];
+        const achievementsText = payload.achievements ?? '';
+        const verifiedText = payload.verifiedDetails ?? '';
+        const issues: string[] = [];
+        if (descLen > 400 || descLen < 10) {
+          issues.push(
+            `Description is ${descLen} chars (live Firestore rules still allow 10–400 until published)`
+          );
+        }
+        if (photoUrl.length > 1024) {
+          issues.push(`Photo URL is ${photoUrl.length} chars (max 1024)`);
+        }
+        if (certPhotos.some((u) => u.length > 1024)) {
+          issues.push('A certificate photo URL exceeds 1024 chars');
+        }
+        if (achievementsText.length > 1000) {
+          issues.push(`Achievements is ${achievementsText.length} chars (max 1000)`);
+        }
+        if (verifiedText.length > 800) {
+          issues.push(`Verified Details is ${verifiedText.length} chars (max 800)`);
+        }
+        const summary =
+          issues.length > 0
+            ? `${issues.join(' · ')}. Publish the latest firestore.rules to Firebase Console.`
+            : `Live Firestore rules rejected this save (desc: ${descLen} chars, role: ${payload.teachingLevel}, certs: ${certPhotos.length}, order: ${payload.displayOrder}). Publish the latest firestore.rules in Firebase Console.`;
+        console.warn('Faculty Firestore rule diagnostics:', {
+          descLen,
+          fullNameLen: payload.fullName.length,
+          subjectLen: payload.subject.length,
+          departmentLen: payload.department.length,
+          qualificationsLen: payload.qualifications.length,
+          teachingLevel: payload.teachingLevel,
+          experienceYears: payload.experienceYears,
+          displayOrder: payload.displayOrder,
+          photoUrlLen: photoUrl.length,
+          certCount: certPhotos.length,
+          maxCertUrlLen: Math.max(0, ...certPhotos.map((u) => u.length)),
+          degreesCount: payload.degreesAndCerts.length,
+          achievementsLen: achievementsText.length,
+          verifiedDetailsLen: verifiedText.length,
+        });
+        setFacultyRuleAlert(summary);
+        showToast('error', summary);
+      } else {
+        setFacultyRuleAlert(null);
+        showError(error, 'Failed to save faculty.');
+      }
     } finally {
       setBusyAction(null);
     }
@@ -595,20 +774,9 @@ export function AdminDashboard({
       return;
     }
 
-    const existing = editingEventId
-      ? portalData.events.find((ev) => ev.id === editingEventId) ?? null
-      : null;
-    const prevUrls = existing
-      ? [existing.coverImageUrl ?? '', ...(existing.galleryImages ?? [])]
-      : [];
-    const nextUrls = [payload.coverImageUrl ?? '', ...(payload.galleryImages ?? [])];
-
     try {
       setBusyAction('event');
-      await upsertEvent(payload, !editingEventId);
-      if (existing) {
-        await cleanupReplacedCloudinaryUrls(prevUrls, nextUrls);
-      }
+      const cleanup = await upsertEvent(payload, !editingEventId);
       await onRefreshData(true, true);
       setEditingEventId(null);
       setEventForm({
@@ -619,7 +787,12 @@ export function AdminDashboard({
         coverImageUrl: '',
         galleryUrlsText: '',
       });
-      showToast('success', 'School event saved securely.');
+      const toastMsg = formatCloudSyncToast(
+        'School event saved securely.',
+        cleanup,
+        Boolean(editingEventId)
+      );
+      showToast(toastMsg.type, toastMsg.message);
     } catch (error) {
       showError(error, 'Failed to save event.');
     } finally {
@@ -682,20 +855,9 @@ export function AdminDashboard({
       return;
     }
 
-    const existing = editingSportId
-      ? portalData.sports.find((sp) => sp.id === editingSportId) ?? null
-      : null;
-    const prevUrls = existing
-      ? [existing.playerPhotoUrl ?? '', existing.awardPhotoUrl ?? '']
-      : [];
-    const nextUrls = [payload.playerPhotoUrl ?? '', payload.awardPhotoUrl ?? ''];
-
     try {
       setBusyAction('sport');
-      await upsertSport(payload, !editingSportId);
-      if (existing) {
-        await cleanupReplacedCloudinaryUrls(prevUrls, nextUrls);
-      }
+      const cleanup = await upsertSport(payload, !editingSportId);
       await onRefreshData(true, true);
       setEditingSportId(null);
       setSportForm({
@@ -710,7 +872,12 @@ export function AdminDashboard({
         awardPhotoUrl: '',
         verifiedDetails: '',
       });
-      showToast('success', 'Sports achievement saved securely.');
+      const toastMsg = formatCloudSyncToast(
+        'Sports achievement saved securely.',
+        cleanup,
+        Boolean(editingSportId)
+      );
+      showToast(toastMsg.type, toastMsg.message);
     } catch (error) {
       showError(error, 'Failed to save sports honor.');
     } finally {
@@ -757,16 +924,12 @@ export function AdminDashboard({
   };
 
   const persistHeroImages = async (urls: string[]) => {
-    const previousUrls = [
-      ...(collegeFormRef.current.heroImages ?? []),
-      collegeFormRef.current.heroImageUrl ?? '',
-    ];
     const cleanedUrls = urls.map((u) => u.trim()).filter(Boolean).slice(0, 10);
     const next: CollegeInfo = {
       ...collegeFormRef.current,
       heroImages: cleanedUrls,
       heroImageUrl: cleanedUrls[0] ?? '',
-      establishedYear: Number(collegeFormRef.current.establishedYear) || 1971,
+      establishedYear: Number(collegeFormRef.current.establishedYear) || 1965,
       isSamplePreview: false,
     };
     setCollegeForm(next);
@@ -789,17 +952,18 @@ export function AdminDashboard({
     const seq = ++heroSaveSeqRef.current;
     try {
       setBusyAction('heroSave');
-      await saveCollegeInfo(next);
-      await cleanupReplacedCloudinaryUrls(previousUrls, cleanedUrls);
+      const cleanup = await saveCollegeInfo(next);
       // Only refresh remote state if this is the latest hero mutation
       if (seq === heroSaveSeqRef.current) {
         await onRefreshData(true, true);
-        showToast(
-          'success',
+        const toastMsg = formatCloudSyncToast(
           cleanedUrls.length === 0
-            ? 'Hero photo deleted from Database & Cloud.'
-            : 'Hero photos updated in Database & Cloud!'
+            ? 'Hero photo deleted from Database.'
+            : 'Hero photos updated in Database.',
+          cleanup,
+          cleanedUrls.length > 0
         );
+        showToast(toastMsg.type, toastMsg.message);
       }
     } catch (error) {
       showError(error, 'Failed to save hero photo changes.');
@@ -813,10 +977,6 @@ export function AdminDashboard({
 
   const submitCollegeInfo = async (e: React.FormEvent) => {
     e.preventDefault();
-    const previousUrls = [
-      ...(portalData.collegeInfo.heroImages ?? []),
-      portalData.collegeInfo.heroImageUrl ?? '',
-    ];
     const heroList = (collegeForm.heroImages ?? []).map((u) => u.trim()).filter(Boolean).slice(0, 10);
     const cleaned: CollegeInfo = {
       ...collegeForm,
@@ -832,12 +992,16 @@ export function AdminDashboard({
     }
     try {
       setBusyAction('settings');
-      await saveCollegeInfo(cleaned);
-      await cleanupReplacedCloudinaryUrls(previousUrls, heroList);
+      const cleanup = await saveCollegeInfo(cleaned);
       setCollegeForm(cleaned);
       collegeFormRef.current = cleaned;
       await onRefreshData(true, true);
-      showToast('success', 'Hero section & school info saved live!');
+      const toastMsg = formatCloudSyncToast(
+        'Hero section & school info saved live!',
+        cleanup,
+        true
+      );
+      showToast(toastMsg.type, toastMsg.message);
     } catch (error) {
       showError(error, 'Failed to update school info.');
     } finally {
@@ -852,7 +1016,9 @@ export function AdminDashboard({
     { id: 'videos', label: '4. Videos', icon: Film },
     { id: 'results', label: '5. Results', icon: Award },
     { id: 'sports', label: '6. Sports', icon: ShieldCheck },
-    { id: 'timeline', label: '7. History', icon: Milestone },
+    { id: 'drawings', label: '7. Drawings', icon: Palette },
+    { id: 'achievements', label: '8. Achievements', icon: Trophy },
+    { id: 'timeline', label: '9. History', icon: Milestone },
     { id: 'settings', label: 'School Info', icon: Settings },
   ];
 
@@ -916,10 +1082,10 @@ export function AdminDashboard({
             <span className="truncate">{user?.email || 'Unlocked with passcode'}</span>
           </div>
           <h1 className="font-display text-2xl sm:text-4xl font-semibold text-slate-950 leading-tight">
-            G H S High School Admin Studio
+            GOVT High School Admin Studio
           </h1>
           <p className="text-xs text-slate-500">
-            Manage HR, faculty, clerk &amp; peon profiles, events, sports, result banner, videos, and history.
+            Manage HR, faculty, clerk, peon &amp; cooking staff profiles, events, sports, result banner, videos, and history.
           </p>
         </div>
 
@@ -1109,7 +1275,7 @@ export function AdminDashboard({
                   required
                   value={collegeForm.name}
                   onChange={(e) => setCollegeForm((p) => ({ ...p, name: e.target.value }))}
-                  placeholder="e.g., G H S High School"
+                  placeholder="e.g., GOVT High School"
                   data-testid="hero-school-name-input"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
@@ -1138,7 +1304,7 @@ export function AdminDashboard({
                 required
                 value={collegeForm.tagline}
                 onChange={(e) => setCollegeForm((p) => ({ ...p, tagline: e.target.value }))}
-                placeholder="e.g., Empowering Young Minds · Excellence Since 1971"
+                placeholder="e.g., Empowering Young Minds · Excellence Since 1965"
                 data-testid="hero-tagline-input"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
@@ -1223,7 +1389,7 @@ export function AdminDashboard({
                 Step 2 · High School Teachers &amp; Staff
               </h2>
               <p className="text-sm text-slate-600 mt-1">
-                Strictly for G H S High School. Select the role (HR, Teacher, Clerk, or Peon), upload photo &amp; optional certificates.
+                Strictly for GOVT High School. Select the role (HR, Teacher, Clerk, Peon, or Cooking Staff), upload photo &amp; optional certificates.
               </p>
             </div>
             <span className="inline-flex items-center px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold">
@@ -1285,6 +1451,7 @@ export function AdminDashboard({
               uploadPreset={collegeForm.cloudinaryUploadPreset}
               fallbackType="faculty"
               previewName={facultyForm.fullName || 'Staff Member'}
+              onDiscardUnsavedUrl={discardUnsavedUrl}
               onErrorToast={(msg) => showError(msg)}
               onFileSelectedForCrop={(file) => {
                 const objectUrl = URL.createObjectURL(file);
@@ -1327,11 +1494,11 @@ export function AdminDashboard({
                     3. Select Role (High School) *
                   </label>
                   <span className="text-[11px] font-medium text-slate-500">
-                    Display order: HR → High School Teacher → Clerk → Peon
+                    Display order: HR → Teacher → Clerk → Peon → Cooking Staff
                   </span>
                 </div>
                 <div
-                  className="grid grid-cols-2 sm:grid-cols-4 gap-2.5"
+                  className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
                   role="radiogroup"
                   aria-label="Select staff role"
                   data-testid="faculty-role-select"
@@ -1346,6 +1513,8 @@ export function AdminDashboard({
                         ? 'High School'
                         : role === 'Clerk'
                         ? 'Office Clerk'
+                        : role === 'Cooking Staff'
+                        ? 'Badge: Cooking'
                         : 'Shown Last';
                     const testId = `role-btn-${role.toLowerCase().replace(/\s+/g, '-')}`;
                     return (
@@ -1356,14 +1525,22 @@ export function AdminDashboard({
                         aria-checked={active}
                         data-testid={testId}
                         onClick={() =>
-                          setFacultyForm((p) => ({
-                            ...p,
-                            teachingLevel: role as TeachingLevel,
-                          }))
+                          setFacultyForm((p) => {
+                            const nextRole = role as TeachingLevel;
+                            const clearPresetSubject =
+                              !isTeacherRole(nextRole) && isPresetTeacherSubject(p.subject);
+                            return {
+                              ...p,
+                              teachingLevel: nextRole,
+                              subject: clearPresetSubject ? '' : p.subject,
+                            };
+                          })
                         }
-                        className={`rounded-2xl px-3.5 py-3 text-left border transition-all cursor-pointer ${
+                        className={`rounded-2xl px-3.5 py-3 min-h-[56px] text-left border transition-all cursor-pointer ${
                           active
-                            ? 'bg-blue-800 text-white border-blue-900 shadow-md ring-2 ring-blue-300/60'
+                            ? role === 'Cooking Staff'
+                              ? 'bg-amber-600 text-white border-amber-700 shadow-md ring-2 ring-amber-300/60'
+                              : 'bg-blue-800 text-white border-blue-900 shadow-md ring-2 ring-blue-300/60'
                             : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
                         }`}
                       >
@@ -1383,27 +1560,240 @@ export function AdminDashboard({
                 </div>
               </div>
 
+              {isTeacherRole(facultyForm.teachingLevel) ? (
+                <div className="space-y-2.5" data-testid="teacher-subject-section">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="faculty-subject-input"
+                      className="block text-xs font-semibold text-slate-800"
+                    >
+                      4. Subject (Select Teacher Subject) *
+                    </label>
+                    <span className="text-[11px] font-medium text-slate-500">
+                      Choose from the 6 High School subjects
+                    </span>
+                  </div>
+                  <div
+                    className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+                    role="radiogroup"
+                    aria-label="Select teacher subject"
+                    data-testid="teacher-subject-presets"
+                  >
+                    {TEACHER_SUBJECTS.map((subj) => {
+                      const active =
+                        facultyForm.subject.trim().toLowerCase() === subj.toLowerCase();
+                      const subjTestId = `subject-btn-${subj.toLowerCase().replace(/\s+/g, '-')}`;
+                      return (
+                        <button
+                          key={subj}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          data-testid={subjTestId}
+                          onClick={() =>
+                            setFacultyForm((p) => ({
+                              ...p,
+                              subject: subj,
+                            }))
+                          }
+                          className={`rounded-xl px-3.5 py-2.5 min-h-[44px] text-sm font-semibold border transition-all cursor-pointer text-left flex items-center justify-between gap-2 ${
+                            active
+                              ? 'bg-blue-800 text-white border-blue-900 shadow-sm ring-2 ring-blue-300/60'
+                              : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
+                          }`}
+                        >
+                          <span className="truncate">{subj}</span>
+                          {active && (
+                            <CheckCircle2 className="w-4 h-4 shrink-0 text-blue-100" aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    id="faculty-subject-input"
+                    type="text"
+                    required
+                    placeholder="Or type selected subject (e.g., Mathematics)"
+                    value={facultyForm.subject}
+                    onChange={(e) => setFacultyForm((p) => ({ ...p, subject: e.target.value }))}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="faculty-subject-input"
+                    className="block text-xs font-semibold text-slate-800 mb-1.5"
+                  >
+                    4. Role Detail *
+                  </label>
+                  <input
+                    id="faculty-subject-input"
+                    type="text"
+                    required
+                    placeholder={
+                      facultyForm.teachingLevel === 'Cooking Staff'
+                        ? 'e.g., Mid-Day Meal Cook, Kitchen Assistant'
+                        : facultyForm.teachingLevel === 'HR'
+                        ? 'e.g., Headmaster / HR'
+                        : facultyForm.teachingLevel === 'Clerk'
+                        ? 'e.g., Office Clerk, Administration'
+                        : 'e.g., Support Staff / Peon'
+                    }
+                    value={facultyForm.subject}
+                    onChange={(e) => setFacultyForm((p) => ({ ...p, subject: e.target.value }))}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="faculty-experience-select"
+                    className="block text-xs font-semibold text-slate-800 mb-1.5"
+                  >
+                    5. Experience (Years) *
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="faculty-experience-select"
+                      data-testid="faculty-experience-select"
+                      value={Math.min(70, Math.max(0, Math.round(Number(facultyForm.experienceYears) || 0)))}
+                      onChange={(e) =>
+                        setFacultyForm((p) => ({
+                          ...p,
+                          experienceYears: Math.min(70, Math.max(0, Number(e.target.value) || 0)),
+                        }))
+                      }
+                      className="w-full min-h-[44px] appearance-none px-3.5 pr-10 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+                    >
+                      {Array.from({ length: 51 }, (_, yr) => yr).map((yr) => (
+                        <option key={yr} value={yr}>
+                          {yr === 0
+                            ? 'Less than 1 Year (Fresher)'
+                            : yr === 1
+                            ? '1 Year'
+                            : `${yr} Years`}
+                        </option>
+                      ))}
+                      {Number(facultyForm.experienceYears) > 50 && (
+                        <option value={Math.min(70, Math.round(Number(facultyForm.experienceYears)))}>
+                          {Math.min(70, Math.round(Number(facultyForm.experienceYears)))} Years
+                        </option>
+                      )}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500"
+                      aria-hidden="true"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="faculty-position-select"
+                    className="block text-xs font-semibold text-slate-800 mb-1.5"
+                  >
+                    6. Display Number / Position *
+                  </label>
+                  {(() => {
+                    const otherMembers = portalData.faculty.filter(
+                      (m) => m.id !== editingFacultyId
+                    );
+                    const maxSlot = otherMembers.length + 1;
+                    const currentSlot = Math.min(
+                      maxSlot,
+                      Math.max(1, Math.round(Number(facultyForm.displayOrder) || maxSlot))
+                    );
+                    return (
+                      <div className="relative">
+                        <select
+                          id="faculty-position-select"
+                          data-testid="faculty-position-select"
+                          value={currentSlot}
+                          onChange={(e) =>
+                            setFacultyForm((p) => ({
+                              ...p,
+                              displayOrder: Math.max(1, Number(e.target.value) || 1),
+                            }))
+                          }
+                          className="w-full min-h-[44px] appearance-none px-3.5 pr-10 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+                        >
+                          {Array.from({ length: maxSlot }, (_, i) => i + 1).map((pos) => (
+                            <option key={pos} value={pos}>
+                              {formatOrdinalPosition(pos)}
+                              {pos === 1
+                                ? ' — First'
+                                : pos === maxSlot && maxSlot > 1
+                                ? ' — End'
+                                : ''}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500"
+                          aria-hidden="true"
+                        />
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-800 mb-1.5">
-                  4. Description *
+                  7. Description *
                 </label>
                 <textarea
-                  rows={4}
+                  rows={5}
                   required
-                  maxLength={400}
                   placeholder="Write a clear professional description about this staff member (subjects taught, responsibilities, achievements)..."
                   value={facultyForm.shortIntro}
-                  onChange={(e) => setFacultyForm((p) => ({ ...p, shortIntro: e.target.value }))}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  onChange={(e) => {
+                    if (facultyRuleAlert) setFacultyRuleAlert(null);
+                    setFacultyForm((p) => ({ ...p, shortIntro: e.target.value }));
+                  }}
+                  className="w-full min-h-[120px] resize-y px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
-                <p className="text-[11px] text-slate-500 mt-1 text-right font-mono-tabular">
-                  {facultyForm.shortIntro.length}/400
-                </p>
+                {facultyRuleAlert && (
+                  <div
+                    role="alert"
+                    className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2"
+                  >
+                    <p className="font-medium leading-relaxed">{facultyRuleAlert}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText('&& isStr(data.shortIntro, 1, 50000)');
+                            showToast('success', 'Copied updated rule line.');
+                          } catch {
+                            showToast('error', 'Copy manually: && isStr(data.shortIntro, 1, 50000)');
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                      >
+                        Copy Rule Line
+                      </button>
+                      <a
+                        href="https://console.firebase.google.com/project/fresh-vim-zv85f/firestore/databases/ghs-school-db-v2/rules"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-lg bg-amber-900 text-white font-semibold hover:bg-amber-950"
+                      >
+                        Open Firebase Rules
+                      </a>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
             <AdminMultiImageField
-              label="5. Certificates / Achievement Photos (Optional)"
+              label="8. Certificates / Achievement Photos (Optional)"
               helperText="Upload 2–3 certificates or awards if available. Completely optional — you can save with 0 certificates."
               values={facultyForm.achievementPhotos}
               onChange={(urls) => setFacultyForm((p) => ({ ...p, achievementPhotos: urls }))}
@@ -1412,10 +1802,12 @@ export function AdminDashboard({
                   title: 'Are you sure?',
                   message: `Are you sure you want to remove Certificate Photo #${idx + 1}? Click Update Profile afterward to sync deletion.`,
                   onConfirm: async () => {
+                    const removedUrl = facultyForm.achievementPhotos[idx];
                     setFacultyForm((p) => ({
                       ...p,
                       achievementPhotos: p.achievementPhotos.filter((_, i) => i !== idx),
                     }));
+                    if (removedUrl) discardUnsavedUrl(removedUrl);
                   },
                 })
               }
@@ -1428,26 +1820,28 @@ export function AdminDashboard({
               onSuccessToast={(msg) => showToast('success', msg)}
             />
 
-            <details className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
-              <summary className="cursor-pointer text-xs font-semibold text-slate-700 select-none">
-                Optional Extra Details (Subject, Qualifications, Experience, Display Order)
+            <details className="group rounded-2xl border border-slate-200/90 bg-white/75 overflow-hidden transition-colors open:border-blue-200 open:bg-slate-50/70">
+              <summary className="cursor-pointer list-none px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 select-none hover:bg-slate-50/90 transition-colors">
+                <div className="min-w-0">
+                  <span className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-semibold text-slate-800">
+                    <span>Optional Extra Details</span>
+                    <span className="text-[11px] font-medium text-slate-500">
+                      (Completely Optional)
+                    </span>
+                  </span>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Skip this section if not needed, or add qualifications, department, or notes.
+                  </p>
+                </div>
+                <ChevronDown
+                  className="w-4 h-4 text-slate-500 shrink-0 transition-transform duration-200 group-open:rotate-180"
+                  aria-hidden="true"
+                />
               </summary>
-              <div className="pt-4 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-slate-200/70 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Subject / Job Title
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g., Mathematics / Kannada"
-                      value={facultyForm.subject}
-                      onChange={(e) => setFacultyForm((p) => ({ ...p, subject: e.target.value }))}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Qualifications
                     </label>
                     <input
@@ -1457,31 +1851,11 @@ export function AdminDashboard({
                       onChange={(e) =>
                         setFacultyForm((p) => ({ ...p, qualifications: e.target.value }))
                       }
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Experience (Years)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={70}
-                      value={facultyForm.experienceYears}
-                      onChange={(e) =>
-                        setFacultyForm((p) => ({
-                          ...p,
-                          experienceYears: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Section / Department
                     </label>
                     <input
@@ -1491,60 +1865,48 @@ export function AdminDashboard({
                         setFacultyForm((p) => ({ ...p, department: e.target.value }))
                       }
                       placeholder="Auto-filled as High School"
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Display Order
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={999}
-                      value={facultyForm.displayOrder}
-                      onChange={(e) =>
-                        setFacultyForm((p) => ({ ...p, displayOrder: Number(e.target.value) }))
-                      }
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Degrees &amp; Certifications (one per line)
                   </label>
                   <textarea
                     rows={2}
+                    placeholder="e.g., M.Sc. Physics&#10;B.Ed. Secondary Education"
                     value={facultyForm.degreesText}
                     onChange={(e) => setFacultyForm((p) => ({ ...p, degreesText: e.target.value }))}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Achievements Summary
                   </label>
                   <textarea
                     rows={2}
+                    placeholder="Awards, recognitions, or key highlights..."
                     value={facultyForm.achievements}
                     onChange={(e) =>
                       setFacultyForm((p) => ({ ...p, achievements: e.target.value }))
                     }
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Extra Verified Info
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Extra Verified Note
                   </label>
                   <input
                     type="text"
+                    placeholder="Optional office hours or additional note"
                     value={facultyForm.verifiedDetails}
                     onChange={(e) =>
                       setFacultyForm((p) => ({ ...p, verifiedDetails: e.target.value }))
                     }
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
               </div>
@@ -1574,98 +1936,56 @@ export function AdminDashboard({
             </div>
           </form>
 
-          {/* Uploaded Teachers & Staff Directly Below */}
-          <div className="space-y-3">
-            <h3 className="font-display text-xl font-semibold text-slate-950">
-              Uploaded Teachers &amp; Staff ({portalData.faculty.length})
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {sortFacultyByRoleOrder(portalData.faculty).map((f) => (
-                <div
-                  key={f.id}
-                  className="glass-surface rounded-2xl p-4 flex items-center gap-4 border border-white"
-                >
-                  <LazyImage
-                    src={f.photoUrl}
-                    alt={f.fullName}
-                    imgWidth={160}
-                    fallbackType="faculty"
-                    fallbackName={f.fullName}
-                    portraitTheme={f.portraitTheme}
-                    wrapperClassName="w-16 h-16 rounded-full overflow-hidden border-2 border-white shadow-sm bg-slate-100 shrink-0"
-                    className="w-full h-full object-cover object-top"
-                  />
-                  <div className="flex-1 min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                      <span className="font-semibold text-blue-800">
-                        {normalizeStaffRole(f.teachingLevel)}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-tabular">{f.experienceYears} yrs</span>
-                      {f.isSample && (
-                        <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-semibold uppercase tracking-wide">
-                          Demo
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="font-display text-lg font-semibold text-slate-950 truncate">
-                      {f.fullName}
-                    </h4>
-                    <p className="text-xs text-slate-600 line-clamp-1">{f.subject}</p>
-                    <div className="flex items-center gap-2 pt-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingFacultyId(f.id);
-                          setFacultyForm({
-                            fullName: f.fullName,
-                            subject: f.subject,
-                            department: f.department,
-                            teachingLevel: normalizeStaffRole(f.teachingLevel),
-                            shortIntro: f.shortIntro,
-                            qualifications: f.qualifications,
-                            degreesText: f.degreesAndCerts.join('\n'),
-                            experienceYears: f.experienceYears,
-                            achievements: f.achievements ?? '',
-                            achievementPhotos: f.achievementPhotos ?? [],
-                            verifiedDetails: f.verifiedDetails ?? '',
-                            photoUrl: f.photoUrl ?? '',
-                            displayOrder: f.displayOrder,
-                          });
-                          facultyFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        }}
-                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-blue-800"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirmState({
-                            title: 'Are you sure?',
-                            message: `Are you sure you want to delete ${f.fullName}? This removes their profile and uploaded photos from both Database & Cloud.`,
-                            onConfirm: async () => {
-                              await deleteWithDemoHandling(
-                                'faculty',
-                                f.id,
-                                () => deleteFaculty(f.id),
-                                'Staff profile deleted from Database & Cloud.'
-                              );
-                            },
-                          })
-                        }
-                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          {/* Uploaded Teachers & Staff with Position Numbers & Hold-to-Drag Reordering */}
+          <AdminFacultyOrderList
+            faculty={portalData.faculty}
+            disabled={busyAction === 'faculty'}
+            onEdit={(f) => {
+              const allOrdered = sortFacultyByRoleOrder(portalData.faculty);
+              const currentPos = Math.max(1, allOrdered.findIndex((m) => m.id === f.id) + 1);
+              setEditingFacultyId(f.id);
+              setFacultyRuleAlert(null);
+              setFacultyForm({
+                fullName: f.fullName,
+                subject: f.subject,
+                department: f.department,
+                teachingLevel: normalizeStaffRole(f.teachingLevel),
+                shortIntro: f.shortIntro,
+                qualifications: f.qualifications,
+                degreesText: f.degreesAndCerts.join('\n'),
+                experienceYears: f.experienceYears,
+                achievements: f.achievements ?? '',
+                achievementPhotos: f.achievementPhotos ?? [],
+                verifiedDetails: f.verifiedDetails ?? '',
+                photoUrl: f.photoUrl ?? '',
+                displayOrder: currentPos,
+              });
+              facultyFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            onDelete={(f) =>
+              setConfirmState({
+                title: 'Are you sure?',
+                message: `Are you sure you want to delete ${f.fullName}? This removes their profile and uploaded photos from both Database & Cloud.`,
+                onConfirm: async () => {
+                  await deleteWithDemoHandling(
+                    'faculty',
+                    f.id,
+                    () => deleteFaculty(f.id),
+                    'Staff profile deleted from Database & Cloud.'
+                  );
+                },
+              })
+            }
+            onCommitOrder={async (updates) => {
+              try {
+                await updateFacultyDisplayOrders(updates);
+                await onRefreshData(true, true);
+                showToast('success', 'Teacher/Staff order updated.');
+              } catch (err) {
+                showError(err, 'Failed to reorder staff.');
+              }
+            }}
+          />
         </div>
       )}
 
@@ -1675,17 +1995,16 @@ export function AdminDashboard({
           results={portalData.academicResults}
           cloudName={collegeForm.cloudinaryCloudName}
           uploadPreset={collegeForm.cloudinaryUploadPreset}
+          onDiscardUnsavedUrl={discardUnsavedUrl}
           onSave={async (item, isNew) => {
-            const existing = portalData.academicResults.find((r) => r.id === item.id);
-            await upsertAcademicResult(item, isNew);
-            if (existing?.bannerImageUrl && existing.bannerImageUrl !== item.bannerImageUrl) {
-              await cleanupReplacedCloudinaryUrls(
-                [existing.bannerImageUrl],
-                item.bannerImageUrl ? [item.bannerImageUrl] : []
-              );
-            }
+            const cleanup = await upsertAcademicResult(item, isNew);
             await onRefreshData(true, true);
-            showToast('success', 'Result banner saved securely.');
+            const toastMsg = formatCloudSyncToast(
+              'Result banner saved securely.',
+              cleanup,
+              !isNew
+            );
+            showToast(toastMsg.type, toastMsg.message);
           }}
           onDelete={(id) =>
             setConfirmState({
@@ -1814,12 +2133,14 @@ export function AdminDashboard({
                   title: 'Are you sure?',
                   message: `Are you sure you want to remove Event Photo #${idx + 1}? Click Save/Update Event to commit removal to Database & Cloud.`,
                   onConfirm: async () => {
+                    const removedUrl = currentUrls[idx];
                     const next = currentUrls.filter((_, i) => i !== idx);
                     setEventForm((p) => ({
                       ...p,
                       galleryUrlsText: next.join('\n'),
                       coverImageUrl: next[0] || '',
                     }));
+                    if (removedUrl) discardUnsavedUrl(removedUrl);
                   },
                 });
               }}
@@ -1864,9 +2185,12 @@ export function AdminDashboard({
                   className="glass-surface rounded-2xl overflow-hidden border border-white flex flex-col"
                 >
                   <div className="relative aspect-[16/10] bg-slate-100">
-                    <img
+                    <LazyImage
                       src={ev.coverImageUrl || ev.galleryImages[0] || ''}
                       alt={ev.title}
+                      fallbackType="event"
+                      fallbackName={ev.title}
+                      wrapperClassName="w-full h-full"
                       className="w-full h-full object-cover"
                     />
                     <span className="absolute top-2 left-2 px-2.5 py-0.5 rounded-full bg-slate-900/75 text-white text-[10px] font-medium">
@@ -2137,6 +2461,7 @@ export function AdminDashboard({
               uploadPreset={collegeForm.cloudinaryUploadPreset}
               fallbackType="sport"
               previewName={sportForm.playerName || 'Champion'}
+              onDiscardUnsavedUrl={discardUnsavedUrl}
               onErrorToast={(msg) => showError(msg)}
             />
 
@@ -2160,10 +2485,14 @@ export function AdminDashboard({
                   key={sp.id}
                   className="glass-surface rounded-2xl p-4 flex items-center gap-4 border border-white"
                 >
-                  <img
+                  <LazyImage
                     src={sp.playerPhotoUrl || sp.awardPhotoUrl || ''}
                     alt={sp.playerName}
-                    className="w-16 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0"
+                    fallbackType="sport"
+                    fallbackName={sp.playerName}
+                    imgWidth={160}
+                    wrapperClassName="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0"
+                    className="w-full h-full object-cover object-top"
                   />
                   <div className="flex-1 min-w-0 space-y-0.5">
                     <div className="flex items-center flex-wrap gap-1.5 text-[11px] text-slate-500">
@@ -2240,17 +2569,16 @@ export function AdminDashboard({
           videos={portalData.videos}
           cloudName={collegeForm.cloudinaryCloudName}
           uploadPreset={collegeForm.cloudinaryUploadPreset}
+          onDiscardUnsavedUrl={discardUnsavedUrl}
           onSave={async (item, isNew) => {
-            const existing = portalData.videos.find((v) => v.id === item.id);
-            await upsertVideo(item, isNew);
-            if (existing) {
-              await cleanupReplacedCloudinaryUrls(
-                [existing.videoUrl, existing.thumbnailUrl ?? ''],
-                [item.videoUrl, item.thumbnailUrl ?? '']
-              );
-            }
+            const cleanup = await upsertVideo(item, isNew);
             await onRefreshData(true, true);
-            showToast('success', 'Event video saved securely.');
+            const toastMsg = formatCloudSyncToast(
+              'Event video saved securely.',
+              cleanup,
+              !isNew
+            );
+            showToast(toastMsg.type, toastMsg.message);
           }}
           onDelete={(id) =>
             setConfirmState({
@@ -2271,9 +2599,124 @@ export function AdminDashboard({
         />
       )}
 
-      {/* STEP 7: HISTORY / TIMELINE MANAGEMENT TAB */}
+      {/* DRAWING GALLERY TAB (PHOTOS & VIDEOS) */}
+      {activeTab === 'drawings' && (
+        <AdminDrawingsTab
+          drawings={portalData.drawings}
+          cloudName={collegeForm.cloudinaryCloudName}
+          uploadPreset={collegeForm.cloudinaryUploadPreset}
+          onDiscardUnsavedUrl={discardUnsavedUrl}
+          onSave={async (item, isNew) => {
+            const cleanup = await upsertDrawing(item, isNew);
+            await onRefreshData(true, true);
+            const toastMsg = formatCloudSyncToast(
+              'Drawing item saved securely.',
+              cleanup,
+              !isNew
+            );
+            showToast(toastMsg.type, toastMsg.message);
+          }}
+          onDelete={(id) =>
+            setConfirmState({
+              title: 'Are you sure?',
+              message: 'Are you sure you want to delete this drawing from both Database & Cloud?',
+              onConfirm: async () => {
+                await deleteWithDemoHandling(
+                  'drawings',
+                  id,
+                  () => deleteDrawing(id),
+                  'Drawing deleted from Database & Cloud.'
+                );
+              },
+            })
+          }
+          onErrorToast={(msg) => showError(msg)}
+          onSuccessToast={(msg) => showToast('success', msg)}
+        />
+      )}
+
+      {/* DEDICATED ACHIEVEMENTS TAB (PHOTOS ONLY) */}
+      {activeTab === 'achievements' && (
+        <AdminAchievementsTab
+          achievements={portalData.achievements}
+          cloudName={collegeForm.cloudinaryCloudName}
+          uploadPreset={collegeForm.cloudinaryUploadPreset}
+          onDiscardUnsavedUrl={discardUnsavedUrl}
+          onSave={async (item, isNew) => {
+            const cleanup = await upsertAchievement(item, isNew);
+            await onRefreshData(true, true);
+            const toastMsg = formatCloudSyncToast(
+              'Achievement photo saved securely.',
+              cleanup,
+              !isNew
+            );
+            showToast(toastMsg.type, toastMsg.message);
+          }}
+          onDelete={(id) =>
+            setConfirmState({
+              title: 'Are you sure?',
+              message: 'Are you sure you want to delete this achievement photo from both Database & Cloud?',
+              onConfirm: async () => {
+                await deleteWithDemoHandling(
+                  'achievements',
+                  id,
+                  () => deleteAchievement(id),
+                  'Achievement photo deleted from Database & Cloud.'
+                );
+              },
+            })
+          }
+          onErrorToast={(msg) => showError(msg)}
+        />
+      )}
+
+      {/* STEP 9: HISTORY / TIMELINE MANAGEMENT TAB */}
       {activeTab === 'timeline' && (
         <div className="space-y-8">
+          <div className="glass-surface-strong rounded-3xl p-5 sm:p-6 border border-blue-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h2 className="font-display text-2xl font-semibold text-slate-950">
+                Official School History (Since 1965)
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-2xl">
+                Save the complete, up-to-date 1965–2026 heritage timeline—built from your school legacy, {portalData.faculty.length} staff profiles, SSLC results, DSERT State Math Exhibition, and events—directly into Firestore in one click. You can edit or add more anytime.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busyAction === 'officialHistory'}
+              onClick={async () => {
+                try {
+                  setBusyAction('officialHistory');
+                  const curated = buildOfficialSchoolHistory({
+                    establishedYear: Number(collegeForm.establishedYear) || 1965,
+                    facultyCount: portalData.faculty.length,
+                    eventsCount: portalData.events.length,
+                    videosCount: portalData.videos.length,
+                    achievementsCount: portalData.achievements.length,
+                    hasResults: portalData.academicResults.length > 0,
+                  });
+                  await saveOfficialHistoryBatch(curated);
+                  await onRefreshData(true, true);
+                  showToast(
+                    'success',
+                    `Saved ${curated.length} official school history milestones (1965–2026) to Firestore!`
+                  );
+                } catch (error) {
+                  showError(error, 'Failed to save official school history.');
+                } finally {
+                  setBusyAction(null);
+                }
+              }}
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-800 text-white text-sm font-medium hover:bg-blue-900 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Database className="w-4 h-4" />
+              {busyAction === 'officialHistory'
+                ? 'Saving History...'
+                : 'Load & Save Full History'}
+            </button>
+          </div>
+
           <form
             ref={timelineFormRef}
             onSubmit={submitTimeline}
@@ -2281,32 +2724,54 @@ export function AdminDashboard({
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-2xl font-semibold text-slate-950">
-                {editingTimelineId ? 'Edit Milestone' : 'Add Timeline Milestone'}
+                {editingTimelineId ? 'Edit Milestone' : 'Add Custom Milestone'}
               </h2>
               {editingTimelineId && (
                 <button
                   type="button"
-                  onClick={() => setEditingTimelineId(null)}
-                  className="text-xs text-slate-500"
+                  onClick={() => {
+                    setEditingTimelineId(null);
+                    setTimelineForm({
+                      year: '2026',
+                      title: '',
+                      category: 'Milestone',
+                      description: '',
+                      sortYear: 2026,
+                    });
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
-                  Cancel
+                  Cancel Edit
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Year Label *</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Year Label *
+                </label>
                 <input
                   type="text"
                   required
+                  maxLength={20}
+                  placeholder="e.g., 1965 or 2025–26"
                   value={timelineForm.year}
-                  onChange={(e) => setTimelineForm((p) => ({ ...p, year: e.target.value }))}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  onChange={(e) => {
+                    const nextYear = e.target.value;
+                    setTimelineForm((p) => ({
+                      ...p,
+                      year: nextYear,
+                      sortYear: inferSortYear(nextYear, p.sortYear || 2026),
+                    }));
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Sort Year *</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Sort Year (Auto-filled) *
+                </label>
                 <input
                   type="number"
                   min={1800}
@@ -2316,7 +2781,7 @@ export function AdminDashboard({
                   onChange={(e) =>
                     setTimelineForm((p) => ({ ...p, sortYear: Number(e.target.value) }))
                   }
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-mono-tabular"
                 />
               </div>
             </div>
@@ -2331,7 +2796,7 @@ export function AdminDashboard({
                     category: e.target.value as TimelineCategory,
                   }))
                 }
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
               >
                 {TIMELINE_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -2342,43 +2807,63 @@ export function AdminDashboard({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Title *</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Title *
+              </label>
               <input
                 type="text"
                 required
+                maxLength={140}
+                placeholder="e.g., Historic 100% SSLC Board Result"
                 value={timelineForm.title}
                 onChange={(e) => setTimelineForm((p) => ({ ...p, title: e.target.value }))}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Verified Milestone Description *
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  Milestone Description *
+                </label>
+                <span className="text-[11px] font-mono-tabular text-slate-400">
+                  {timelineForm.description.length} / 1200
+                </span>
+              </div>
               <textarea
-                rows={3}
+                rows={4}
                 required
+                maxLength={1200}
+                placeholder="Write a clear summary of this milestone, achievement, or memorable year..."
                 value={timelineForm.description}
                 onChange={(e) => setTimelineForm((p) => ({ ...p, description: e.target.value }))}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
               />
             </div>
 
             <button
               type="submit"
               disabled={busyAction === 'timeline'}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900 transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-blue-900 transition-colors cursor-pointer disabled:opacity-60"
             >
               <Save className="w-4 h-4" />
-              {busyAction === 'timeline' ? 'Saving...' : 'Save Milestone'}
+              {busyAction === 'timeline'
+                ? 'Saving...'
+                : editingTimelineId
+                ? 'Update Milestone'
+                : 'Save Milestone'}
             </button>
           </form>
 
           <div className="space-y-3">
             <h3 className="font-display text-xl font-semibold text-slate-950">
-              Uploaded School History ({portalData.timeline.length})
+              Saved School History ({portalData.timeline.length})
             </h3>
+            {portalData.timeline.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white/60 p-6 text-center text-sm text-slate-600">
+                No custom milestones saved in Firestore yet. The public site is currently showing your official curated 1965–2026 school history automatically—click <strong>Load &amp; Save Full History</strong> above to store it in Firestore for editing.
+              </div>
+            ) : null}
             <div className="space-y-3">
               {sortTimelineChronological(portalData.timeline).map((tl, idx) => {
                 const ord = idx === 0 ? '1st' : idx === 1 ? '2nd' : idx === 2 ? '3rd' : `${idx + 1}th`;
@@ -2638,7 +3123,11 @@ export function AdminDashboard({
               collegeForm.cloudinaryUploadPreset,
               { maxDimension: 640 }
             );
+            const previousPhotoUrl = facultyForm.photoUrl;
             setFacultyForm((p) => ({ ...p, photoUrl: uploadedUrl }));
+            if (previousPhotoUrl && previousPhotoUrl !== uploadedUrl) {
+              discardUnsavedUrl(previousPhotoUrl);
+            }
             showToast('success', 'Cropped portrait uploaded successfully.');
           } catch (err) {
             showError(
@@ -2696,16 +3185,19 @@ export function AdminDashboard({
         uploadPreset={collegeForm.cloudinaryUploadPreset ?? ''}
         firebaseBucketExists={firebaseBucketExists}
         serverCloudinaryReady={serverCloudinaryReady}
+        serverCloudinaryDiagnostic={serverCloudinaryDiagnostic}
         onRecheckServerCloudinary={async () => {
-          const ready = await checkServerCloudinaryStatus(true);
-          setServerCloudinaryReady(ready);
-          if (ready) {
+          const detail = await checkServerCloudinaryStatusDetailed(true);
+          setServerCloudinaryReady(detail.configured);
+          setServerCloudinaryDiagnostic(detail.configured ? null : (detail.reason ?? null));
+          if (detail.configured) {
             showToast('success', 'Server Cloudinary secrets detected and ready!');
             setShowStorageSetup(false);
           } else {
             showToast(
               'error',
-              'Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY & CLOUDINARY_API_SECRET in AI Studio Settings → Secrets.'
+              detail.reason ??
+                'Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY & CLOUDINARY_API_SECRET in Netlify → Environment variables (then Redeploy) or AI Studio Secrets.'
             );
           }
         }}

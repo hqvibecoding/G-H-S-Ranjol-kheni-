@@ -13,6 +13,11 @@ storage.maxOperationRetryTime = 12000;
 export const googleProvider = new GoogleAuthProvider();
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'hellovibecoding@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'hellovibecoding@gmail.com',
+  'manjunathanr123456@gmail.com',
+  'vishnusinghthakur.n@gmail.com',
+];
 
 export enum OperationType {
   CREATE = 'create',

@@ -8,10 +8,11 @@ import { LazyImage } from '../ui/LazyImage';
 
 interface HeroSectionProps {
   collegeInfo: CollegeInfo;
+  loading?: boolean;
   onExplore: () => void;
 }
 
-export function HeroSection({ collegeInfo, onExplore }: HeroSectionProps) {
+export function HeroSection({ collegeInfo, loading = false, onExplore }: HeroSectionProps) {
   const sectionRef = useRef<HTMLElement | null>(null);
   const isHeroInView = useInView(sectionRef, { once: false, amount: 0.2 });
   const prefersReducedMotion = useReducedMotion();
@@ -34,11 +35,16 @@ export function HeroSection({ collegeInfo, onExplore }: HeroSectionProps) {
   }, [collegeInfo.heroImages, collegeInfo.heroImageUrl]);
 
   const heroImages = useMemo(() => {
+    if (loading) {
+      return [];
+    }
     if (!hasConfiguredHero && !collegeInfo.isSamplePreview) {
       return [];
     }
     return getHeroImages(collegeInfo, ASSET_IMAGES.campusHero);
-  }, [collegeInfo, hasConfiguredHero]);
+  }, [collegeInfo, hasConfiguredHero, loading]);
+
+  const heroTitle = collegeInfo.name?.trim() || 'GOVT High School';
 
   React.useEffect(() => {
     if (heroImages.length > 0 && activeImageIndex >= heroImages.length) {
@@ -56,6 +62,24 @@ export function HeroSection({ collegeInfo, onExplore }: HeroSectionProps) {
 
   const currentHeroSrc = heroImages[activeImageIndex] ?? '';
   const hasMultiple = heroImages.length > 1;
+
+  React.useEffect(() => {
+    if (!hasMultiple || !isHeroInView || prefersReducedMotion) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      setActiveImageIndex((prev) => getNextHeroIndex(prev, heroImages.length));
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [hasMultiple, isHeroInView, prefersReducedMotion, heroImages.length, activeImageIndex]);
+
+  React.useEffect(() => {
+    if (!hasMultiple) return;
+    const nextUrl = heroImages[getNextHeroIndex(activeImageIndex, heroImages.length)];
+    if (!nextUrl) return;
+    const img = new window.Image();
+    img.decoding = 'async';
+    img.src = nextUrl;
+  }, [hasMultiple, heroImages, activeImageIndex]);
 
   const handleCycleHero = () => {
     if (!hasMultiple) return;
@@ -80,35 +104,55 @@ export function HeroSection({ collegeInfo, onExplore }: HeroSectionProps) {
           <AnimatePresence mode="sync" initial={false}>
             <motion.div
               key={`${currentHeroSrc}-${activeImageIndex}`}
-              initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 1.03 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0 }}
-              transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+              initial={
+                prefersReducedMotion
+                  ? { opacity: 1 }
+                  : { opacity: 0, x: 36, scale: 1.07 }
+              }
+              animate={
+                prefersReducedMotion
+                  ? { opacity: 1 }
+                  : { opacity: 1, x: 0, scale: 1.05 }
+              }
+              exit={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, x: -36, scale: 1.05 }
+              }
+              transition={{ duration: prefersReducedMotion ? 0.25 : 1.25, ease: [0.22, 1, 0.36, 1] }}
               className="absolute inset-0"
             >
               <LazyImage
                 src={currentHeroSrc}
-                alt={`${collegeInfo.name} campus view ${activeImageIndex + 1}`}
+                alt={`${heroTitle} campus view ${activeImageIndex + 1}`}
                 eager
                 priority="high"
+                sizes="100vw"
                 fallbackType="campus"
-                fallbackName={collegeInfo.name}
+                fallbackName={heroTitle}
                 wrapperClassName="w-full h-full"
                 className="w-full h-full object-cover object-center"
               />
             </motion.div>
           </AnimatePresence>
+        ) : loading ? (
+          <div className="absolute inset-0 skeleton-shimmer" aria-hidden="true" />
         ) : (
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_90%_70%_at_75%_25%,rgba(59,130,246,0.16),transparent_65%),radial-gradient(ellipse_75%_60%_at_20%_70%,rgba(99,102,241,0.10),transparent_60%)]" />
         )}
 
-        {/* Left-weighted luminous scrim keeping campus visible while highlighting left-aligned title */}
+        {/* Soft top-to-bottom airiness + bottom #F8FAFD mist transition keeping signboard & campus crisp */}
         <div
-          className="absolute inset-0 bg-gradient-to-b from-white/50 via-white/25 to-[#F8FAFD] pointer-events-none"
+          className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-white/25 to-transparent pointer-events-none"
           aria-hidden="true"
         />
         <div
-          className="absolute inset-0 bg-[radial-gradient(ellipse_75%_65%_at_22%_50%,rgba(255,255,255,0.92)_0%,rgba(255,255,255,0.58)_42%,transparent_76%)] pointer-events-none"
+          className="absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#F8FAFD] via-white/55 to-transparent pointer-events-none"
+          aria-hidden="true"
+        />
+        {/* Left-weighted soft white shadow behind text for crisp readability without washing out the photo */}
+        <div
+          className="absolute inset-0 bg-[radial-gradient(ellipse_105%_52%_at_36%_50%,rgba(255,255,255,0.78)_0%,rgba(255,255,255,0.52)_46%,rgba(255,255,255,0.10)_76%,transparent_94%)] sm:bg-[radial-gradient(ellipse_68%_56%_at_22%_50%,rgba(255,255,255,0.76)_0%,rgba(255,255,255,0.40)_45%,transparent_76%)] pointer-events-none"
           aria-hidden="true"
         />
       </motion.div>
@@ -135,15 +179,15 @@ export function HeroSection({ collegeInfo, onExplore }: HeroSectionProps) {
           }}
           className="flex flex-col items-start gap-2.5 sm:gap-3.5 max-w-4xl"
         >
-          <h1 className="font-display text-[2.6rem] sm:text-6xl lg:text-7xl font-semibold tracking-tight text-slate-950 leading-[1.06] headline-balance drop-shadow-[0_2px_20px_rgba(255,255,255,1)]">
-            {collegeInfo.name}
+          <h1 className="font-display text-[2.6rem] sm:text-6xl lg:text-7xl font-semibold tracking-tight text-slate-950 leading-[1.06] headline-balance [text-shadow:0_2px_18px_rgba(255,255,255,0.95)]">
+            {heroTitle}
           </h1>
           {collegeInfo.tagline?.trim() && (
-            <p className="font-sans text-base sm:text-xl font-medium text-slate-800/95 leading-relaxed max-w-2xl drop-shadow-[0_1px_12px_rgba(255,255,255,0.95)]">
+            <p className="font-sans text-base sm:text-xl font-medium text-slate-900/95 leading-relaxed max-w-2xl [text-shadow:0_1px_10px_rgba(255,255,255,0.95)]">
               {collegeInfo.tagline}
             </p>
           )}
-          <p className="inline-flex items-center gap-1.5 font-sans text-sm sm:text-base font-medium tracking-[0.03em] text-slate-800/95 drop-shadow-[0_1px_12px_rgba(255,255,255,0.95)]">
+          <p className="inline-flex items-center gap-1.5 font-sans text-sm sm:text-base font-medium tracking-[0.03em] text-slate-900/95 [text-shadow:0_1px_10px_rgba(255,255,255,0.95)]">
             <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-900 shrink-0" aria-hidden="true" />
             <span>Ranjol Kheni, Tq &amp; Dist. Bidar</span>
           </p>
@@ -154,7 +198,7 @@ export function HeroSection({ collegeInfo, onExplore }: HeroSectionProps) {
       <div className="relative z-10 pb-8 flex flex-col items-center gap-3.5">
         {hasMultiple && (
           <div
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/55 backdrop-blur-md border border-white/80 shadow-sm"
+            className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/80 sm:bg-white/55 sm:backdrop-blur-md border border-white/80 shadow-sm"
             role="group"
             aria-label="Campus hero photos"
             data-testid="hero-dots"

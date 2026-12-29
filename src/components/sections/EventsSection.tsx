@@ -48,6 +48,21 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
     title: string;
     index: number;
   } | null>(null);
+  const [downloadingLightbox, setDownloadingLightbox] = useState(false);
+
+  const handleDownloadLightbox = async () => {
+    if (!lightboxState || downloadingLightbox) return;
+    setDownloadingLightbox(true);
+    try {
+      await downloadMediaFile(
+        lightboxState.images[lightboxState.index],
+        `${lightboxState.title}_${lightboxState.index + 1}`,
+        'image'
+      );
+    } finally {
+      window.setTimeout(() => setDownloadingLightbox(false), 600);
+    }
+  };
 
   const categoryNames = useMemo(() => {
     const names = new Set<string>(DEFAULT_EVENT_CATEGORIES);
@@ -116,7 +131,7 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
   };
 
   return (
-    <section id="events" className="py-14 sm:py-20 scroll-mt-16 overflow-x-clip section-offscreen-perf">
+    <section id="events" className="py-14 sm:py-20 scroll-mt-16 overflow-x-clip section-perf-contain">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
@@ -267,7 +282,7 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
                                 <LazyImage
                                   src={imgUrl}
                                   alt={`${ev.title} print ${photoIdx + 1}`}
-                                  eager={photoIdx < 3}
+                                  imgWidth={520}
                                   fallbackType="event"
                                   fallbackName={ev.title}
                                   wrapperClassName="w-full h-full overflow-hidden rounded-[3px] bg-slate-100"
@@ -404,14 +419,9 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
                   <button
                     type="button"
                     data-testid="download-event-hd-btn"
-                    onClick={() =>
-                      downloadMediaFile(
-                        lightboxState.images[lightboxState.index],
-                        `${lightboxState.title}_${lightboxState.index + 1}`,
-                        'image'
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-white/95 hover:bg-white text-slate-950 text-xs font-semibold shadow-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    disabled={downloadingLightbox}
+                    onClick={handleDownloadLightbox}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-white/95 hover:bg-white disabled:opacity-60 text-slate-950 text-xs font-semibold shadow-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
                   >
                     <Download className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
                     <span className="hidden sm:inline">Download HD</span>
@@ -428,10 +438,13 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
               </div>
 
               <div className="relative aspect-[16/10] w-full rounded-2xl overflow-hidden bg-slate-900 border border-white/15 flex items-center justify-center">
-                <img
+                <LazyImage
                   src={lightboxState.images[lightboxState.index]}
                   alt={`${lightboxState.title} view ${lightboxState.index + 1}`}
-                  referrerPolicy="no-referrer"
+                  imgWidth={1600}
+                  fallbackType="event"
+                  fallbackName={lightboxState.title}
+                  wrapperClassName="w-full h-full flex items-center justify-center"
                   className="w-full h-full object-contain"
                 />
 

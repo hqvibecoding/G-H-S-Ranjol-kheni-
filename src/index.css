@@ -13,12 +13,14 @@
     background-color: #f4f7fc;
     color: #0f172a;
     overflow-x: clip;
+    overscroll-behavior-x: none;
     -webkit-tap-highlight-color: transparent;
     text-rendering: optimizeLegibility;
   }
 
   body {
     overflow-x: clip;
+    overscroll-behavior-x: none;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     background-color: #f4f7fc;
@@ -290,10 +292,9 @@
   contain: paint;
 }
 
-/* Defer paint/layout work for offscreen sections on low-end mobile devices */
+/* Safe layout containment so iOS/Android browsers never delay painting sections on scroll */
 .section-offscreen-perf {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 560px;
+  contain: layout style;
 }
 
 /* Lighter blur on compact mobile GPUs so scrolling stays 60fps+ smoothly */

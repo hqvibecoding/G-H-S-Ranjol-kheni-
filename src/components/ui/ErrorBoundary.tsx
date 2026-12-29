@@ -15,11 +15,15 @@ export class ErrorBoundary extends React.Component<
     this.state = { hasError: false, message: '' };
   }
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(): State {
     return {
       hasError: true,
-      message: error?.message || 'An unexpected error occurred while rendering this section.',
+      message: 'Something went wrong while loading this view. Please reload the page to try again.',
     };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    console.error('Portal ErrorBoundary caught error:', error, info.componentStack);
   }
 
   render() {

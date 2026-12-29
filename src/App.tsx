@@ -3,6 +3,8 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { MotionConfig } from 'framer-motion';
 import { Footer } from './components/layout/Footer';
 import { Navbar } from './components/layout/Navbar';
+import { AchievementsSection } from './components/sections/AchievementsSection';
+import { DrawingsSection } from './components/sections/DrawingsSection';
 import { EventsSection } from './components/sections/EventsSection';
 import { FacultySection } from './components/sections/FacultySection';
 import { HeroSection } from './components/sections/HeroSection';
@@ -11,12 +13,14 @@ import { SportsSection } from './components/sections/SportsSection';
 import { TimelineSection } from './components/sections/TimelineSection';
 import { VideosSection } from './components/sections/VideosSection';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { SchoolChatWidget } from './components/ui/SchoolChatWidget';
 import { getSamplePortalData } from './data/sampleData';
 import { auth } from './firebase';
 import {
   checkIsAdminUser,
   clearCachedPortalData,
   getCachedPortalData,
+  getStaleCachedPortalData,
   loadPortalData,
 } from './services/portalService';
 import type { PortalData } from './types/portal';
@@ -29,7 +33,9 @@ const LazyAdminDashboard = lazy(() =>
 );
 
 export default function App() {
-  const [initialCache] = useState<PortalData | null>(() => getCachedPortalData());
+  const [initialCache] = useState<PortalData | null>(
+    () => getCachedPortalData() ?? getStaleCachedPortalData()
+  );
   const [portalData, setPortalData] = useState<PortalData>(
     () => initialCache ?? getSamplePortalData()
   );
@@ -60,16 +66,22 @@ export default function App() {
     }
   }, []);
 
+  // Load public portal & hero image IMMEDIATELY on mount (never wait for Firebase Auth!)
+  useEffect(() => {
+    void refreshData(false, false);
+  }, [refreshData]);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
       if (user) {
         const status = await checkIsAdminUser();
         setAdminStatus(status);
-        await refreshData(status.isAdmin, status.isAdmin);
+        if (status.isAdmin) {
+          await refreshData(true, true);
+        }
       } else {
         setAdminStatus({ isAdmin: false, role: null, isBootstrapped: false });
-        await refreshData(false, false);
       }
       setAuthReady(true);
     });
@@ -168,6 +180,7 @@ export default function App() {
               <>
                 <HeroSection
                   collegeInfo={portalData.collegeInfo}
+                  loading={loading}
                   onExplore={() => handleNavigateSection('faculty')}
                 />
 
@@ -186,6 +199,16 @@ export default function App() {
                   loading={loading}
                 />
 
+                <AchievementsSection
+                  achievements={portalData.achievements}
+                  loading={loading}
+                />
+
+                <DrawingsSection
+                  drawings={portalData.drawings}
+                  loading={loading}
+                />
+
                 <VideosSection
                   videos={portalData.videos}
                   loading={loading}
@@ -194,6 +217,12 @@ export default function App() {
                 <TimelineSection
                   milestones={portalData.timeline}
                   loading={loading}
+                  establishedYear={portalData.collegeInfo.establishedYear}
+                  facultyCount={portalData.faculty.length}
+                  resultsCount={portalData.academicResults.length}
+                  achievementsCount={portalData.achievements.length}
+                  eventsCount={portalData.events.length}
+                  videosCount={portalData.videos.length}
                 />
               </>
             )}
@@ -206,6 +235,7 @@ export default function App() {
               onOpenAdmin={handleToggleAdminView}
             />
           )}
+          <SchoolChatWidget />
         </div>
       </ErrorBoundary>
     </MotionConfig>

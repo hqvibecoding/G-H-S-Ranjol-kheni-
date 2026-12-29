@@ -94,7 +94,7 @@ export function SportsSection({ sports, loading }: SportsSectionProps) {
                 <LazyImage
                   src={item.playerPhotoUrl || item.awardPhotoUrl}
                   alt={`${item.playerName} — ${item.rank}`}
-                  eager
+                  imgWidth={320}
                   fallbackType="sport"
                   fallbackName={item.playerName}
                   wrapperClassName="w-full h-full"
@@ -127,7 +127,7 @@ export function SportsSection({ sports, loading }: SportsSectionProps) {
           <p className="text-[11px] sm:text-xs font-medium text-blue-800 mt-1">
             {item.category} · {item.year}
           </p>
-          <p className="text-[11px] text-slate-500 line-clamp-1 max-w-[140px] sm:max-w-[200px] mt-0.5 mb-3">
+          <p className="text-[11px] text-slate-500 line-clamp-1 max-w-full sm:max-w-[200px] mt-0.5 mb-3">
             {item.course || item.competitionName}
           </p>
         </button>
@@ -148,7 +148,7 @@ export function SportsSection({ sports, loading }: SportsSectionProps) {
   };
 
   return (
-    <section id="sports" className="py-14 sm:py-20 scroll-mt-16 overflow-x-clip section-offscreen-perf">
+    <section id="sports" className="py-14 sm:py-20 scroll-mt-16 overflow-x-clip section-perf-contain">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}

@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Loader2,
-  Plus,
   Trash2,
   Upload,
   X,
@@ -14,7 +13,6 @@ import {
   runWithConcurrency,
   shouldAbortRemainingUploads,
 } from '../../utils/mediaUpload';
-import { normalizeImageUrl } from '../../utils/portalLogic';
 import { LazyImage } from '../ui/LazyImage';
 
 interface AdminMultiImageFieldProps {
@@ -28,6 +26,7 @@ interface AdminMultiImageFieldProps {
   uploadPreset?: string;
   fallbackType?: 'faculty' | 'student' | 'event' | 'sport' | 'campus';
   onRequestRemove?: (index: number, url: string) => void;
+  onDiscardUnsavedUrl?: (url: string) => void;
   onErrorToast?: (msg: string) => void;
   onSuccessToast?: (msg: string) => void;
 }
@@ -43,10 +42,10 @@ export function AdminMultiImageField({
   uploadPreset,
   fallbackType = 'event',
   onRequestRemove,
+  onDiscardUnsavedUrl,
   onErrorToast,
   onSuccessToast,
 }: AdminMultiImageFieldProps) {
-  const [urlDraft, setUrlDraft] = useState('');
   const [uploadingCount, setUploadingCount] = useState(0);
   const [totalBatch, setTotalBatch] = useState(0);
   const [completedBatch, setCompletedBatch] = useState(0);
@@ -59,19 +58,19 @@ export function AdminMultiImageField({
 
   const cancelFnsRef = useRef<Set<() => void>>(new Set());
   const abortBatchRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortBatchRef.current = true;
+      cancelFnsRef.current.forEach((cancel) => cancel());
+      cancelFnsRef.current.clear();
+    };
+  }, []);
 
   const remaining = Math.max(0, maxImages - values.length);
-
-  const handleAddUrl = () => {
-    const trimmed = normalizeImageUrl(urlDraft);
-    if (!trimmed) return;
-    if (remaining <= 0) {
-      onErrorToast?.(`Maximum of ${maxImages} photos reached.`);
-      return;
-    }
-    onChange([...values, trimmed]);
-    setUrlDraft('');
-  };
 
   const handleCancelBatch = () => {
     abortBatchRef.current = true;
@@ -94,6 +93,7 @@ export function AdminMultiImageField({
     cancelFnsRef.current.clear();
     const perFileProgress = new Array<number>(toUpload.length).fill(0);
     const updateOverall = () => {
+      if (!mountedRef.current) return;
       const sum = perFileProgress.reduce((a, b) => a + b, 0);
       setOverallProgress(Math.round(sum / toUpload.length));
     };
@@ -125,12 +125,13 @@ export function AdminMultiImageField({
           });
           perFileProgress[idx] = 100;
           uploadedCount += 1;
-          setCompletedBatch((c) => c + 1);
-          updateOverall();
-          // Append each photo immediately as soon as it finishes
-          const next = [...valuesRef.current, secureUrl].slice(0, maxImages);
-          valuesRef.current = next;
-          onChange(next);
+          if (mountedRef.current) {
+            setCompletedBatch((c) => c + 1);
+            updateOverall();
+            const next = [...valuesRef.current, secureUrl].slice(0, maxImages);
+            valuesRef.current = next;
+            onChange(next);
+          }
         } catch (err) {
           const msg =
             err instanceof Error ? err.message : `Upload failed for ${file.name}.`;
@@ -142,18 +143,22 @@ export function AdminMultiImageField({
               abortBatchRef.current = true;
               cancelFnsRef.current.forEach((cancel) => cancel());
             }
-          } else {
+          } else if (mountedRef.current) {
             onErrorToast?.(msg);
           }
         } finally {
           if (localCancel) cancelFnsRef.current.delete(localCancel);
-          setUploadingCount((c) => Math.max(0, c - 1));
+          if (mountedRef.current) {
+            setUploadingCount((c) => Math.max(0, c - 1));
+          }
         }
       },
       () => abortBatchRef.current
     );
 
     cancelFnsRef.current.clear();
+    if (!mountedRef.current) return;
+
     setTotalBatch(0);
     setCompletedBatch(0);
     setOverallProgress(0);
@@ -175,6 +180,9 @@ export function AdminMultiImageField({
       return;
     }
     onChange(values.filter((_, idx) => idx !== index));
+    if (targetUrl) {
+      onDiscardUnsavedUrl?.(targetUrl);
+    }
   };
 
   const handleMove = (index: number, delta: -1 | 1) => {
@@ -200,22 +208,24 @@ export function AdminMultiImageField({
         </span>
       </div>
 
-      {/* Upload Multiple Files + Add URL */}
-      <div className="flex flex-col sm:flex-row gap-2">
+      {/* Single Direct Multi-Photo Upload Section */}
+      <div className="flex flex-col sm:flex-row gap-2.5">
         <label
-          className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-semibold text-blue-900 cursor-pointer transition-colors shrink-0 ${
-            remaining <= 0 || uploadingCount > 0 ? 'opacity-50 pointer-events-none' : ''
+          className={`flex-1 inline-flex items-center justify-center gap-2 min-h-[48px] px-4 py-3 rounded-xl border border-dashed border-blue-300 bg-blue-50/90 hover:bg-blue-100/90 active:scale-[0.99] text-xs sm:text-sm font-semibold text-blue-900 cursor-pointer transition-all ${
+            remaining <= 0 || uploadingCount > 0 ? 'opacity-60 pointer-events-none' : ''
           }`}
         >
           {uploadingCount > 0 ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
           ) : (
-            <Upload className="w-3.5 h-3.5" />
+            <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
           )}
           <span>
             {uploadingCount > 0
               ? `Uploading ${overallProgress}% (${completedBatch}/${totalBatch})`
-              : 'Upload Multiple Photos'}
+              : remaining <= 0
+              ? `Maximum ${maxImages} photos uploaded`
+              : 'Upload Photos from Phone or Computer'}
           </span>
           <input
             type="file"
@@ -223,6 +233,7 @@ export function AdminMultiImageField({
             multiple
             onChange={handleFilesSelected}
             disabled={remaining <= 0 || uploadingCount > 0}
+            aria-label={label}
             className="sr-only"
           />
         </label>
@@ -231,37 +242,12 @@ export function AdminMultiImageField({
           <button
             type="button"
             onClick={handleCancelBatch}
-            className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100 shrink-0"
+            className="inline-flex items-center justify-center gap-1 min-h-[48px] px-4 py-2 rounded-xl border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100 shrink-0 cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" aria-hidden="true" />
             Cancel
           </button>
         )}
-
-        <div className="flex flex-1 gap-2">
-          <input
-            type="url"
-            value={urlDraft}
-            onChange={(e) => setUrlDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleAddUrl();
-              }
-            }}
-            placeholder="Paste HTTPS image URL and press Add..."
-            className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-          />
-          <button
-            type="button"
-            onClick={handleAddUrl}
-            disabled={!urlDraft.trim() || remaining <= 0}
-            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-blue-900 disabled:opacity-40 transition-colors shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Add
-          </button>
-        </div>
       </div>
 
       {uploadingCount > 0 && (
@@ -278,7 +264,7 @@ export function AdminMultiImageField({
         </div>
       )}
 
-      {/* Uploaded Thumbnail Grid (Always shows Delete right on each photo) */}
+      {/* Uploaded Thumbnail Grid */}
       {values.length > 0 ? (
         <div className="space-y-2 pt-1">
           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
@@ -310,27 +296,27 @@ export function AdminMultiImageField({
                       disabled={idx === 0}
                       onClick={() => handleMove(idx, -1)}
                       aria-label={`Move photo ${idx + 1} left`}
-                      className="w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 flex items-center justify-center disabled:opacity-35"
+                      className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 flex items-center justify-center disabled:opacity-35 cursor-pointer"
                     >
-                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       disabled={idx === values.length - 1}
                       onClick={() => handleMove(idx, 1)}
                       aria-label={`Move photo ${idx + 1} right`}
-                      className="w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 flex items-center justify-center disabled:opacity-35"
+                      className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 flex items-center justify-center disabled:opacity-35 cursor-pointer"
                     >
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleRemove(idx)}
                     aria-label={`Delete photo ${idx + 1}`}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 text-[11px] font-semibold transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] rounded-lg bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 text-[11px] font-semibold transition-colors cursor-pointer"
                   >
-                    <Trash2 className="w-3 h-3" />
+                    <Trash2 className="w-3 h-3" aria-hidden="true" />
                     Delete
                   </button>
                 </div>
@@ -340,7 +326,7 @@ export function AdminMultiImageField({
         </div>
       ) : (
         <p className="text-xs text-slate-500 text-center py-4 rounded-xl border border-dashed border-slate-300 bg-white/60">
-          No photos uploaded yet. Select photos from your phone or computer above.
+          No photos uploaded yet. Tap the upload button above to select photos.
         </p>
       )}
     </div>

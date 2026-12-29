@@ -26,7 +26,11 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'hellovibecoding@gmail.com';
+      return isVerifiedUser() && request.auth.token.email in [
+        'hellovibecoding@gmail.com',
+        'manjunathanr123456@gmail.com',
+        'vishnusinghthakur.n@gmail.com'
+      ];
     }
 
     function isAdmin() {
@@ -48,8 +52,20 @@ service cloud.firestore {
       return (val is int || val is float) && val >= minVal && val <= maxVal;
     }
 
+    function isSafeUrl(val, allowEmpty, maxLen) {
+      return val is string && val.size() <= maxLen && (
+        (allowEmpty && val.size() == 0) ||
+        (val.size() >= 5 && val.matches('^(https?://|/(assets|src/assets)/).+$'))
+      );
+    }
+
     function isValidStringList(arr, maxItems) {
-      return arr is list && arr.size() <= maxItems && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 1024));
+      return arr is list && arr.size() <= maxItems && (
+        arr.size() == 0 || (
+          arr[0] is string && arr[0].size() <= 1024 &&
+          arr[arr.size() - 1] is string && arr[arr.size() - 1].size() <= 1024
+        )
+      );
     }
 
     // Entity Validation Blueprints
@@ -72,12 +88,12 @@ service cloud.firestore {
       && isStr(data.address, 5, 300)
       && isStr(data.email, 5, 120)
       && isStr(data.phone, 5, 40)
-      && (!('heroImageUrl' in data) || isStr(data.heroImageUrl, 0, 1024))
+      && (!('heroImageUrl' in data) || isSafeUrl(data.heroImageUrl, true, 1024))
       && (!('heroImages' in data) || isValidStringList(data.heroImages, 10))
-      && (!('websiteUrl' in data) || isStr(data.websiteUrl, 0, 512))
-      && (!('instagramUrl' in data) || isStr(data.instagramUrl, 0, 512))
-      && (!('linkedinUrl' in data) || isStr(data.linkedinUrl, 0, 512))
-      && (!('youtubeUrl' in data) || isStr(data.youtubeUrl, 0, 512))
+      && (!('websiteUrl' in data) || isSafeUrl(data.websiteUrl, true, 512))
+      && (!('instagramUrl' in data) || isSafeUrl(data.instagramUrl, true, 512))
+      && (!('linkedinUrl' in data) || isSafeUrl(data.linkedinUrl, true, 512))
+      && (!('youtubeUrl' in data) || isSafeUrl(data.youtubeUrl, true, 512))
       && (!('cloudinaryCloudName' in data) || isStr(data.cloudinaryCloudName, 0, 100))
       && (!('cloudinaryUploadPreset' in data) || isStr(data.cloudinaryUploadPreset, 0, 100))
       && data.isSamplePreview is bool
@@ -98,15 +114,15 @@ service cloud.firestore {
       && isStr(data.fullName, 2, 100)
       && isStr(data.subject, 2, 100)
       && isStr(data.department, 2, 100)
-      && data.teachingLevel in ['Primary', 'Middle School', 'High School', 'Science', 'Commerce', 'Arts', 'HR', 'Clerk', 'Peon']
-      && isStr(data.shortIntro, 10, 400)
+      && data.teachingLevel in ['Primary', 'Middle School', 'High School', 'Science', 'Commerce', 'Arts', 'HR', 'Clerk', 'Peon', 'Cooking Staff']
+      && isStr(data.shortIntro, 1, 50000)
       && isStr(data.qualifications, 2, 300)
       && isValidStringList(data.degreesAndCerts, 10)
       && isNumRange(data.experienceYears, 0, 70)
       && (!('achievements' in data) || isStr(data.achievements, 0, 1000))
       && (!('achievementPhotos' in data) || isValidStringList(data.achievementPhotos, 6))
       && (!('verifiedDetails' in data) || isStr(data.verifiedDetails, 0, 800))
-      && (!('photoUrl' in data) || isStr(data.photoUrl, 0, 1024))
+      && (!('photoUrl' in data) || isSafeUrl(data.photoUrl, true, 1024))
       && (!('portraitTheme' in data) || isStr(data.portraitTheme, 0, 40))
       && isNumRange(data.displayOrder, 0, 1000)
       && data.isSample is bool
@@ -134,7 +150,7 @@ service cloud.firestore {
       && isNumRange(data.distinctionCount, 0, 5000)
       && isStr(data.topScoreSummary, 4, 300)
       && isStr(data.achievementsNote, 4, 600)
-      && (!('bannerImageUrl' in data) || isStr(data.bannerImageUrl, 0, 1024))
+      && (!('bannerImageUrl' in data) || isSafeUrl(data.bannerImageUrl, true, 1024))
       && (!('shortDescription' in data) || isStr(data.shortDescription, 0, 600))
       && data.isCurrent is bool
       && data.isSample is bool
@@ -154,7 +170,7 @@ service cloud.firestore {
       && isStr(data.category, 2, 60)
       && isStr(data.eventDate, 4, 40)
       && isStr(data.description, 5, 600)
-      && (!('coverImageUrl' in data) || isStr(data.coverImageUrl, 0, 1024))
+      && (!('coverImageUrl' in data) || isSafeUrl(data.coverImageUrl, true, 1024))
       && isValidStringList(data.galleryImages, 20)
       && data.isSample is bool
       && data.createdAt is timestamp
@@ -185,8 +201,8 @@ service cloud.firestore {
       && isStr(data.rank, 1, 60)
       && isStr(data.year, 4, 12)
       && (!('course' in data) || isStr(data.course, 0, 80))
-      && (!('playerPhotoUrl' in data) || isStr(data.playerPhotoUrl, 0, 1024))
-      && (!('awardPhotoUrl' in data) || isStr(data.awardPhotoUrl, 0, 1024))
+      && (!('playerPhotoUrl' in data) || isSafeUrl(data.playerPhotoUrl, true, 1024))
+      && (!('awardPhotoUrl' in data) || isSafeUrl(data.awardPhotoUrl, true, 1024))
       && isStr(data.verifiedDetails, 4, 500)
       && data.isSample is bool
       && data.createdAt is timestamp
@@ -203,8 +219,49 @@ service cloud.firestore {
       ])
       && isStr(data.title, 2, 140)
       && isStr(data.eventName, 2, 100)
-      && isStr(data.videoUrl, 5, 1024)
-      && (!('thumbnailUrl' in data) || isStr(data.thumbnailUrl, 0, 1024))
+      && isSafeUrl(data.videoUrl, false, 1024)
+      && (!('thumbnailUrl' in data) || isSafeUrl(data.thumbnailUrl, true, 1024))
+      && (!('description' in data) || isStr(data.description, 0, 600))
+      && isStr(data.year, 4, 20)
+      && isNumRange(data.displayOrder, 0, 1000)
+      && data.isSample is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDrawing(data) {
+      return data.keys().hasAll([
+        'title', 'mediaType', 'mediaUrl', 'year', 'displayOrder',
+        'isSample', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'title', 'mediaType', 'mediaUrl', 'thumbnailUrl', 'artistName',
+        'medium', 'description', 'year', 'displayOrder',
+        'isSample', 'createdAt', 'updatedAt'
+      ])
+      && isStr(data.title, 2, 140)
+      && data.mediaType in ['image', 'video']
+      && isSafeUrl(data.mediaUrl, false, 1024)
+      && (!('thumbnailUrl' in data) || isSafeUrl(data.thumbnailUrl, true, 1024))
+      && (!('artistName' in data) || isStr(data.artistName, 0, 100))
+      && (!('medium' in data) || isStr(data.medium, 0, 80))
+      && (!('description' in data) || isStr(data.description, 0, 600))
+      && isStr(data.year, 4, 20)
+      && isNumRange(data.displayOrder, 0, 1000)
+      && data.isSample is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAchievement(data) {
+      return data.keys().hasAll([
+        'title', 'photoUrl', 'year', 'displayOrder',
+        'isSample', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'title', 'photoUrl', 'description', 'year', 'displayOrder',
+        'isSample', 'createdAt', 'updatedAt'
+      ])
+      && isStr(data.title, 2, 140)
+      && isSafeUrl(data.photoUrl, false, 1024)
       && (!('description' in data) || isStr(data.description, 0, 600))
       && isStr(data.year, 4, 20)
       && isNumRange(data.displayOrder, 0, 1000)
@@ -227,7 +284,7 @@ service cloud.firestore {
       && isStr(data.stream, 2, 60)
       && isStr(data.motivationalMessage, 5, 500)
       && (!('quoteFontStyle' in data) || data.quoteFontStyle in ['auto', 'editorial-serif', 'handwritten-script', 'modern-bold', 'classic-italic', 'minimal-mono'])
-      && (!('photoUrl' in data) || isStr(data.photoUrl, 0, 1024))
+      && (!('photoUrl' in data) || isSafeUrl(data.photoUrl, true, 1024))
       && (!('portraitTheme' in data) || isStr(data.portraitTheme, 0, 40))
       && data.consentConfirmed is bool
       && data.consentConfirmed == true
@@ -247,7 +304,7 @@ service cloud.firestore {
       && isStr(data.year, 4, 20)
       && isStr(data.title, 2, 140)
       && data.category in ['Establishment', 'Academic', 'Infrastructure', 'Cultural', 'Milestone']
-      && isStr(data.description, 5, 600)
+      && isStr(data.description, 5, 1200)
       && isNumRange(data.sortYear, 1800, 2100)
       && data.isSample is bool
       && data.createdAt is timestamp
@@ -382,6 +439,37 @@ service cloud.firestore {
           'year', 'displayOrder', 'isSample', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(videoId);
+    }
+
+    match /drawings/{drawingId} {
+      allow get: if isValidId(drawingId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(drawingId) && isValidDrawing(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(drawingId) && isValidDrawing(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'mediaType', 'mediaUrl', 'thumbnailUrl', 'artistName',
+          'medium', 'description', 'year', 'displayOrder', 'isSample', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(drawingId);
+    }
+
+    match /achievements/{achievementId} {
+      allow get: if isValidId(achievementId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(achievementId) && isValidAchievement(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(achievementId) && isValidAchievement(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'photoUrl', 'description', 'year', 'displayOrder', 'isSample', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(achievementId);
     }
 
     match /students/{studentId} {

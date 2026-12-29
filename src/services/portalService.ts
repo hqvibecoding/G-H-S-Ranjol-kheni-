@@ -17,7 +17,7 @@ import {
   uploadBytesResumable,
 } from 'firebase/storage';
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  BOOTSTRAPPED_ADMIN_EMAILS,
   OperationType,
   auth,
   db,
@@ -25,12 +25,15 @@ import {
   storage,
 } from '../firebase';
 import { getSamplePortalData } from '../data/sampleData';
+import { filterReplacedCloudinaryUrls, getManagedCloudinaryAssetKey } from '../utils/portalLogic';
 import type {
   AcademicResult,
+  AchievementPhoto,
   AdminUser,
   CollegeEvent,
   CollegeInfo,
   CollegeVideo,
+  DrawingItem,
   EventCategory,
   FacultyMember,
   PortalData,
@@ -55,7 +58,22 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return out;
 }
 
-function collectMediaUrls(record: Record<string, unknown> | undefined | null): string[] {
+export interface CloudinaryCleanupResult {
+  attempted: number;
+  deleted: number;
+  failed: number;
+  skipped: number;
+  reason?: string;
+}
+
+const EMPTY_CLEANUP: CloudinaryCleanupResult = {
+  attempted: 0,
+  deleted: 0,
+  failed: 0,
+  skipped: 0,
+};
+
+export function collectMediaUrls(record: Record<string, unknown> | undefined | null): string[] {
   if (!record) return [];
   const found: string[] = [];
   const add = (val: unknown) => {
@@ -68,6 +86,7 @@ function collectMediaUrls(record: Record<string, unknown> | undefined | null): s
     }
   };
   add(record.photoUrl);
+  add(record.imageUrl);
   add(record.achievementPhotos);
   add(record.bannerImageUrl);
   add(record.coverImageUrl);
@@ -75,44 +94,84 @@ function collectMediaUrls(record: Record<string, unknown> | undefined | null): s
   add(record.playerPhotoUrl);
   add(record.awardPhotoUrl);
   add(record.videoUrl);
+  add(record.mediaUrl);
   add(record.thumbnailUrl);
   add(record.heroImageUrl);
   add(record.heroImages);
   return found;
 }
 
-function isManagedCloudinaryUrl(rawUrl: string): boolean {
+export function isManagedCloudinaryUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
-  return (
-    (trimmed.startsWith('https://res.cloudinary.com/') ||
-      trimmed.startsWith('http://res.cloudinary.com/')) &&
-    trimmed.includes('/upload/') &&
-    trimmed.includes('ghs_school/')
-  );
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.hostname.toLowerCase() !== 'res.cloudinary.com') return false;
+    const path = parsed.pathname;
+    return (
+      path.includes('/upload/') &&
+      (path.includes('/ghs_school/images/') || path.includes('/ghs_school/videos/'))
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Deletes managed Cloudinary media assets via the authenticated server endpoint.
  * Never runs before Firestore writes/deletes succeed, preventing broken links.
  */
-export async function deleteCloudinaryAssets(urls: string[]): Promise<void> {
-  const unique = Array.from(new Set(urls.map((u) => u.trim()).filter(isManagedCloudinaryUrl)));
-  if (unique.length === 0) return;
+export async function deleteCloudinaryAssets(urls: string[]): Promise<CloudinaryCleanupResult> {
+  const seenKeys = new Set<string>();
+  const unique: string[] = [];
+  for (const raw of urls) {
+    const trimmed = raw.trim();
+    if (!trimmed || !isManagedCloudinaryUrl(trimmed)) continue;
+    const assetKey = getManagedCloudinaryAssetKey(trimmed);
+    if (assetKey) {
+      if (seenKeys.has(assetKey)) continue;
+      seenKeys.add(assetKey);
+    } else if (unique.includes(trimmed)) {
+      continue;
+    }
+    unique.push(trimmed);
+  }
+  if (unique.length === 0) return EMPTY_CLEANUP;
   const user = auth.currentUser;
-  if (!user) return;
+  if (!user) {
+    return {
+      attempted: unique.length,
+      deleted: 0,
+      failed: unique.length,
+      skipped: 0,
+      reason: 'Sign in as admin to remove files from Cloudinary.',
+    };
+  }
 
   let idToken = '';
   try {
     idToken = await user.getIdToken();
   } catch {
-    return;
+    return {
+      attempted: unique.length,
+      deleted: 0,
+      failed: unique.length,
+      skipped: 0,
+      reason: 'Could not verify admin session for Cloudinary cleanup.',
+    };
   }
+
+  let deleted = 0;
+  let failed = 0;
+  let skipped = 0;
+  let reason: string | undefined;
 
   const chunkSize = 30;
   for (let i = 0; i < unique.length; i += chunkSize) {
     const chunk = unique.slice(i, i + chunkSize);
     try {
-      await fetch('/api/cloudinary/delete', {
+      const resp = await fetch('/api/cloudinary/delete', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -120,23 +179,42 @@ export async function deleteCloudinaryAssets(urls: string[]): Promise<void> {
         },
         body: JSON.stringify({ urls: chunk }),
       });
+      if (!resp.ok) {
+        failed += chunk.length;
+        const body = (await resp.json().catch(() => ({}))) as { error?: string };
+        reason = body.error || `Cloudinary delete returned status ${resp.status}.`;
+        continue;
+      }
+      const data = (await resp.json().catch(() => ({}))) as {
+        deleted?: number;
+        failed?: number;
+        skipped?: number;
+        lastError?: string;
+      };
+      deleted += Number(data.deleted ?? 0);
+      failed += Number(data.failed ?? 0);
+      skipped += Number(data.skipped ?? 0);
+      if (Number(data.failed ?? 0) > 0 && data.lastError) {
+        reason = data.lastError;
+      }
     } catch {
-      // Best-effort cleanup; Firestore record is already updated/removed.
+      failed += chunk.length;
+      reason = 'Network error while deleting old media from Cloudinary.';
     }
   }
+
+  return { attempted: unique.length, deleted, failed, skipped, reason };
 }
 
 export async function cleanupReplacedCloudinaryUrls(
   previousUrls: string[],
   nextUrls: string[]
-): Promise<void> {
-  const nextSet = new Set(nextUrls.map((u) => u.trim()).filter(Boolean));
-  const removed = previousUrls
-    .map((u) => u.trim())
-    .filter((u) => Boolean(u) && !nextSet.has(u) && isManagedCloudinaryUrl(u));
-  if (removed.length > 0) {
-    await deleteCloudinaryAssets(removed);
-  }
+): Promise<CloudinaryCleanupResult> {
+  const removed = filterReplacedCloudinaryUrls(previousUrls, nextUrls).filter(
+    isManagedCloudinaryUrl
+  );
+  if (removed.length === 0) return EMPTY_CLEANUP;
+  return deleteCloudinaryAssets(removed);
 }
 
 export async function checkIsAdminUser(): Promise<{
@@ -148,7 +226,7 @@ export async function checkIsAdminUser(): Promise<{
   if (!user || !user.emailVerified) {
     return { isAdmin: false, role: null, isBootstrapped: false };
   }
-  if (user.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+  if (BOOTSTRAPPED_ADMIN_EMAILS.includes((user.email ?? '').toLowerCase())) {
     return { isAdmin: true, role: 'super_admin', isBootstrapped: true };
   }
   try {
@@ -169,20 +247,38 @@ export async function checkIsAdminUser(): Promise<{
 
 const PUBLIC_CACHE_KEY = 'college_portal_public_cache_v10_ghs_v2';
 const PUBLIC_CACHE_TTL_MS = 2 * 60 * 1000;
+const PUBLIC_CACHE_STALE_MS = 24 * 60 * 60 * 1000;
 let inFlightPublicLoad: Promise<PortalData> | null = null;
 
-export function getCachedPortalData(): PortalData | null {
+function readCachedPortalEntry(): { savedAt: number; data: PortalData } | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(PUBLIC_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { savedAt?: number; data?: PortalData };
     if (!parsed.savedAt || !parsed.data) return null;
-    if (Date.now() - parsed.savedAt > PUBLIC_CACHE_TTL_MS) return null;
-    return parsed.data;
+    return { savedAt: parsed.savedAt, data: parsed.data };
   } catch {
     return null;
   }
+}
+
+export function getCachedPortalData(): PortalData | null {
+  const entry = readCachedPortalEntry();
+  if (!entry) return null;
+  if (Date.now() - entry.savedAt > PUBLIC_CACHE_TTL_MS) return null;
+  return entry.data;
+}
+
+/**
+ * Returns cached public data up to 24h old for instant 0ms hero & faculty paint,
+ * while loadPortalData quietly refreshes fresh data in the background.
+ */
+export function getStaleCachedPortalData(): PortalData | null {
+  const entry = readCachedPortalEntry();
+  if (!entry) return null;
+  if (Date.now() - entry.savedAt > PUBLIC_CACHE_STALE_MS) return null;
+  return entry.data;
 }
 
 function setCachedPortalData(data: PortalData): void {
@@ -227,15 +323,28 @@ async function fetchPublicSnapshotFromApi(
   fallback: PortalData
 ): Promise<PortalData | null> {
   try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 5000);
-    const res = await fetch('/api/public-portal', {
-      method: 'GET',
-      signal: controller.signal,
-    });
-    window.clearTimeout(timer);
-    if (!res.ok) return null;
-    const raw = (await res.json()) as Partial<PortalData>;
+    let raw: Partial<PortalData> | null = null;
+    const win = typeof window !== 'undefined'
+      ? (window as Window & { __ghsPortalPrefetch?: Promise<Partial<PortalData> | null> })
+      : null;
+    if (win?.__ghsPortalPrefetch) {
+      const pending = win.__ghsPortalPrefetch;
+      delete win.__ghsPortalPrefetch;
+      raw = await pending;
+    }
+    if (!raw) {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 5000);
+      const res = await fetch('/api/public-portal', {
+        method: 'GET',
+        credentials: 'same-origin',
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      if (!res.ok) return null;
+      raw = (await res.json()) as Partial<PortalData>;
+    }
+    if (!raw) return null;
     const isCloudInitialized = Boolean(raw.isCloudInitialized);
     return {
       collegeInfo: raw.collegeInfo
@@ -271,6 +380,16 @@ async function fetchPublicSnapshotFromApi(
         : isCloudInitialized
         ? []
         : fallback.videos,
+      drawings: Array.isArray(raw.drawings) && raw.drawings.length > 0
+        ? (raw.drawings as DrawingItem[])
+        : isCloudInitialized
+        ? []
+        : fallback.drawings,
+      achievements: Array.isArray(raw.achievements) && raw.achievements.length > 0
+        ? (raw.achievements as AchievementPhoto[])
+        : isCloudInitialized
+        ? []
+        : fallback.achievements,
       students: isCloudInitialized ? [] : fallback.students,
       timeline: Array.isArray(raw.timeline) && raw.timeline.length > 0
         ? (raw.timeline as TimelineMilestone[])
@@ -316,6 +435,8 @@ export async function loadPortalData(
         categoriesSnap,
         sportsSnap,
         videosSnap,
+        drawingsSnap,
+        achievementsSnap,
         studentsSnap,
         timelineSnap,
       ] = await Promise.all([
@@ -326,7 +447,9 @@ export async function loadPortalData(
         getDocs(query(collection(db, 'events'), limit(60))),
         getDocs(query(collection(db, 'eventCategories'), orderBy('displayOrder', 'asc'), limit(40))),
         getDocs(query(collection(db, 'sports'), limit(60))),
-        getDocs(query(collection(db, 'videos'), orderBy('displayOrder', 'asc'), limit(50))),
+        getDocs(query(collection(db, 'videos'), orderBy('displayOrder', 'asc'), limit(100))),
+        getDocs(query(collection(db, 'drawings'), orderBy('displayOrder', 'asc'), limit(80))).catch(() => null),
+        getDocs(query(collection(db, 'achievements'), orderBy('displayOrder', 'asc'), limit(80))).catch(() => null),
         includeUnconsentedStudents
           ? getDocs(query(collection(db, 'students'), limit(120))).catch(() => null)
           : Promise.resolve(null),
@@ -375,6 +498,20 @@ export async function loadPortalData(
         ? []
         : fallback.videos;
 
+      const drawings: DrawingItem[] =
+        drawingsSnap && !drawingsSnap.empty
+          ? drawingsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as DrawingItem))
+          : isCloudInitialized
+          ? []
+          : fallback.drawings;
+
+      const achievements: AchievementPhoto[] =
+        achievementsSnap && !achievementsSnap.empty
+          ? achievementsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as AchievementPhoto))
+          : isCloudInitialized
+          ? []
+          : fallback.achievements;
+
       const students: StudentMemory[] =
         studentsSnap && !studentsSnap.empty
           ? studentsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as StudentMemory))
@@ -396,6 +533,8 @@ export async function loadPortalData(
         eventCategories,
         sports,
         videos,
+        drawings,
+        achievements,
         students,
         timeline,
         isCloudInitialized,
@@ -534,6 +673,30 @@ export async function initializeDatabaseWithSampleData(): Promise<void> {
       );
     }
 
+    for (const drw of sample.drawings) {
+      const { id, createdAt: _c, updatedAt: _u, ...fields } = drw;
+      batch.set(
+        doc(db, 'drawings', id),
+        stripUndefined({
+          ...fields,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    for (const ach of sample.achievements) {
+      const { id, createdAt: _c, updatedAt: _u, ...fields } = ach;
+      batch.set(
+        doc(db, 'achievements', id),
+        stripUndefined({
+          ...fields,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
     batch.set(doc(db, 'meta', 'seedStatus'), {
       initialized: true,
       initializedBy: uid,
@@ -556,7 +719,9 @@ export type DeletableCollection =
   | 'sports'
   | 'students'
   | 'timeline'
-  | 'videos';
+  | 'videos'
+  | 'drawings'
+  | 'achievements';
 
 export async function initializeCloudExcludingRecord(
   currentData: PortalData,
@@ -606,6 +771,8 @@ export async function initializeCloudExcludingRecord(
     pushCollection('events', currentData.events);
     pushCollection('sports', currentData.sports);
     pushCollection('videos', currentData.videos);
+    pushCollection('drawings', currentData.drawings);
+    pushCollection('achievements', currentData.achievements);
     pushCollection('students', currentData.students);
     pushCollection('timeline', currentData.timeline);
 
@@ -623,7 +790,9 @@ export async function initializeCloudExcludingRecord(
   }
 }
 
-export async function clearAllDemoData(currentCollegeInfo: CollegeInfo): Promise<number> {
+export async function clearAllDemoData(
+  currentCollegeInfo: CollegeInfo
+): Promise<{ removedCount: number; cleanup: CloudinaryCleanupResult }> {
   const uid = auth.currentUser?.uid;
   if (!uid) {
     throw new Error(
@@ -639,6 +808,8 @@ export async function clearAllDemoData(currentCollegeInfo: CollegeInfo): Promise
     'events',
     'sports',
     'videos',
+    'drawings',
+    'achievements',
     'students',
     'timeline',
   ];
@@ -696,39 +867,52 @@ export async function clearAllDemoData(currentCollegeInfo: CollegeInfo): Promise
 
     await batch.commit();
     clearCachedPortalData(false);
-    if (mediaToDelete.length > 0) {
-      await deleteCloudinaryAssets(mediaToDelete);
-    }
+    const cleanup =
+      mediaToDelete.length > 0 ? await deleteCloudinaryAssets(mediaToDelete) : EMPTY_CLEANUP;
     await invalidateServerCache();
-    return removedCount;
+    return { removedCount, cleanup };
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, 'meta/seedStatus');
   }
 }
 
-export async function saveCollegeInfo(info: CollegeInfo): Promise<void> {
+export async function saveCollegeInfo(info: CollegeInfo): Promise<CloudinaryCleanupResult> {
   const path = 'collegeInfo/main';
   try {
+    const ref = doc(db, 'collegeInfo', 'main');
+    const existingSnap = await getDoc(ref).catch(() => null);
+    const prevUrls = existingSnap?.exists()
+      ? collectMediaUrls(existingSnap.data() as Record<string, unknown>)
+      : [];
     const { id: _id, updatedAt: _u, ...rest } = info;
     await setDoc(
-      doc(db, 'collegeInfo', 'main'),
+      ref,
       stripUndefined({
         ...rest,
         updatedAt: serverTimestamp(),
       })
     );
     clearCachedPortalData(false);
+    const cleanup = await cleanupReplacedCloudinaryUrls(
+      prevUrls,
+      collectMediaUrls(rest as Record<string, unknown>)
+    );
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function upsertFaculty(item: FacultyMember, isNew: boolean): Promise<void> {
+export async function upsertFaculty(
+  item: FacultyMember,
+  isNew: boolean
+): Promise<CloudinaryCleanupResult> {
   const path = `faculty/${item.id}`;
   try {
     const ref = doc(db, 'faculty', item.id);
     const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
+    let prevUrls: string[] = [];
     if (isNew) {
       await setDoc(
         ref,
@@ -740,6 +924,9 @@ export async function upsertFaculty(item: FacultyMember, isNew: boolean): Promis
       );
     } else {
       const existingSnap = await getDoc(ref);
+      prevUrls = existingSnap.exists()
+        ? collectMediaUrls(existingSnap.data() as Record<string, unknown>)
+        : [];
       const existingCreatedAt = existingSnap.exists()
         ? existingSnap.data()?.createdAt ?? serverTimestamp()
         : serverTimestamp();
@@ -753,13 +940,38 @@ export async function upsertFaculty(item: FacultyMember, isNew: boolean): Promis
       );
     }
     clearCachedPortalData(false);
+    const cleanup = !isNew
+      ? await cleanupReplacedCloudinaryUrls(prevUrls, collectMediaUrls(rest as Record<string, unknown>))
+      : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
-export async function deleteFaculty(id: string): Promise<void> {
+export async function updateFacultyDisplayOrders(
+  updates: { id: string; displayOrder: number }[]
+): Promise<void> {
+  if (updates.length === 0) return;
+  const path = `faculty/${updates[0].id}`;
+  try {
+    const batch = writeBatch(db);
+    updates.forEach(({ id, displayOrder }) => {
+      batch.update(doc(db, 'faculty', id), {
+        displayOrder: Math.min(1000, Math.max(0, Math.round(displayOrder))),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+    clearCachedPortalData(false);
+    await invalidateServerCache();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFaculty(id: string): Promise<CloudinaryCleanupResult> {
   const path = `faculty/${id}`;
   try {
     const ref = doc(db, 'faculty', id);
@@ -769,21 +981,27 @@ export async function deleteFaculty(id: string): Promise<void> {
       : [];
     await deleteDoc(ref);
     clearCachedPortalData(false);
-    if (mediaUrls.length > 0) {
-      await deleteCloudinaryAssets(mediaUrls);
-    }
+    const cleanup =
+      mediaUrls.length > 0 ? await deleteCloudinaryAssets(mediaUrls) : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
-export async function upsertAcademicResult(item: AcademicResult, isNew: boolean): Promise<void> {
+export async function upsertAcademicResult(
+  item: AcademicResult,
+  isNew: boolean
+): Promise<CloudinaryCleanupResult> {
   const path = `academicResults/${item.id}`;
   try {
     const ref = doc(db, 'academicResults', item.id);
     const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
     const existingSnap = !isNew ? await getDoc(ref) : null;
+    const prevUrls = existingSnap?.exists()
+      ? collectMediaUrls(existingSnap.data() as Record<string, unknown>)
+      : [];
     await setDoc(
       ref,
       stripUndefined({
@@ -793,13 +1011,17 @@ export async function upsertAcademicResult(item: AcademicResult, isNew: boolean)
       })
     );
     clearCachedPortalData(false);
+    const cleanup = !isNew
+      ? await cleanupReplacedCloudinaryUrls(prevUrls, collectMediaUrls(rest as Record<string, unknown>))
+      : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
-export async function deleteAcademicResult(id: string): Promise<void> {
+export async function deleteAcademicResult(id: string): Promise<CloudinaryCleanupResult> {
   const path = `academicResults/${id}`;
   try {
     const ref = doc(db, 'academicResults', id);
@@ -809,21 +1031,27 @@ export async function deleteAcademicResult(id: string): Promise<void> {
       : [];
     await deleteDoc(ref);
     clearCachedPortalData(false);
-    if (mediaUrls.length > 0) {
-      await deleteCloudinaryAssets(mediaUrls);
-    }
+    const cleanup =
+      mediaUrls.length > 0 ? await deleteCloudinaryAssets(mediaUrls) : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
-export async function upsertEvent(item: CollegeEvent, isNew: boolean): Promise<void> {
+export async function upsertEvent(
+  item: CollegeEvent,
+  isNew: boolean
+): Promise<CloudinaryCleanupResult> {
   const path = `events/${item.id}`;
   try {
     const ref = doc(db, 'events', item.id);
     const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
     const existingSnap = !isNew ? await getDoc(ref) : null;
+    const prevUrls = existingSnap?.exists()
+      ? collectMediaUrls(existingSnap.data() as Record<string, unknown>)
+      : [];
     await setDoc(
       ref,
       stripUndefined({
@@ -833,13 +1061,17 @@ export async function upsertEvent(item: CollegeEvent, isNew: boolean): Promise<v
       })
     );
     clearCachedPortalData(false);
+    const cleanup = !isNew
+      ? await cleanupReplacedCloudinaryUrls(prevUrls, collectMediaUrls(rest as Record<string, unknown>))
+      : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
-export async function deleteEvent(id: string): Promise<void> {
+export async function deleteEvent(id: string): Promise<CloudinaryCleanupResult> {
   const path = `events/${id}`;
   try {
     const ref = doc(db, 'events', id);
@@ -849,10 +1081,10 @@ export async function deleteEvent(id: string): Promise<void> {
       : [];
     await deleteDoc(ref);
     clearCachedPortalData(false);
-    if (mediaUrls.length > 0) {
-      await deleteCloudinaryAssets(mediaUrls);
-    }
+    const cleanup =
+      mediaUrls.length > 0 ? await deleteCloudinaryAssets(mediaUrls) : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -887,12 +1119,18 @@ export async function deleteEventCategory(id: string): Promise<void> {
   }
 }
 
-export async function upsertSport(item: SportsAchievement, isNew: boolean): Promise<void> {
+export async function upsertSport(
+  item: SportsAchievement,
+  isNew: boolean
+): Promise<CloudinaryCleanupResult> {
   const path = `sports/${item.id}`;
   try {
     const ref = doc(db, 'sports', item.id);
     const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
     const existingSnap = !isNew ? await getDoc(ref) : null;
+    const prevUrls = existingSnap?.exists()
+      ? collectMediaUrls(existingSnap.data() as Record<string, unknown>)
+      : [];
     await setDoc(
       ref,
       stripUndefined({
@@ -902,13 +1140,17 @@ export async function upsertSport(item: SportsAchievement, isNew: boolean): Prom
       })
     );
     clearCachedPortalData(false);
+    const cleanup = !isNew
+      ? await cleanupReplacedCloudinaryUrls(prevUrls, collectMediaUrls(rest as Record<string, unknown>))
+      : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
-export async function deleteSport(id: string): Promise<void> {
+export async function deleteSport(id: string): Promise<CloudinaryCleanupResult> {
   const path = `sports/${id}`;
   try {
     const ref = doc(db, 'sports', id);
@@ -918,21 +1160,27 @@ export async function deleteSport(id: string): Promise<void> {
       : [];
     await deleteDoc(ref);
     clearCachedPortalData(false);
-    if (mediaUrls.length > 0) {
-      await deleteCloudinaryAssets(mediaUrls);
-    }
+    const cleanup =
+      mediaUrls.length > 0 ? await deleteCloudinaryAssets(mediaUrls) : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
-export async function upsertStudent(item: StudentMemory, isNew: boolean): Promise<void> {
+export async function upsertStudent(
+  item: StudentMemory,
+  isNew: boolean
+): Promise<CloudinaryCleanupResult> {
   const path = `students/${item.id}`;
   try {
     const ref = doc(db, 'students', item.id);
     const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
     const existingSnap = !isNew ? await getDoc(ref) : null;
+    const prevUrls = existingSnap?.exists()
+      ? collectMediaUrls(existingSnap.data() as Record<string, unknown>)
+      : [];
     await setDoc(
       ref,
       stripUndefined({
@@ -942,13 +1190,17 @@ export async function upsertStudent(item: StudentMemory, isNew: boolean): Promis
       })
     );
     clearCachedPortalData(false);
+    const cleanup = !isNew
+      ? await cleanupReplacedCloudinaryUrls(prevUrls, collectMediaUrls(rest as Record<string, unknown>))
+      : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
-export async function deleteStudent(id: string): Promise<void> {
+export async function deleteStudent(id: string): Promise<CloudinaryCleanupResult> {
   const path = `students/${id}`;
   try {
     const ref = doc(db, 'students', id);
@@ -958,10 +1210,10 @@ export async function deleteStudent(id: string): Promise<void> {
       : [];
     await deleteDoc(ref);
     clearCachedPortalData(false);
-    if (mediaUrls.length > 0) {
-      await deleteCloudinaryAssets(mediaUrls);
-    }
+    const cleanup =
+      mediaUrls.length > 0 ? await deleteCloudinaryAssets(mediaUrls) : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -999,6 +1251,39 @@ export async function deleteTimeline(id: string): Promise<void> {
   }
 }
 
+export async function saveOfficialHistoryBatch(
+  milestones: TimelineMilestone[]
+): Promise<void> {
+  if (milestones.length === 0) return;
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with the authorized school Google Admin account first.');
+  }
+  const path = `timeline/${milestones[0].id}`;
+  try {
+    const batch = writeBatch(db);
+    for (const item of milestones) {
+      const { id, createdAt: _c, updatedAt: _u, ...rest } = item;
+      const ref = doc(db, 'timeline', id);
+      const existingSnap = await getDoc(ref).catch(() => null);
+      batch.set(
+        ref,
+        stripUndefined({
+          ...rest,
+          isSample: false,
+          createdAt: existingSnap?.exists() ? existingSnap.data()?.createdAt ?? serverTimestamp() : serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    await batch.commit();
+    clearCachedPortalData(false);
+    await invalidateServerCache();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function listAdmins(): Promise<AdminUser[]> {
   const path = 'admins';
   try {
@@ -1032,12 +1317,18 @@ export async function removeAdminRole(uid: string): Promise<void> {
   }
 }
 
-export async function upsertVideo(item: CollegeVideo, isNew: boolean): Promise<void> {
+export async function upsertVideo(
+  item: CollegeVideo,
+  isNew: boolean
+): Promise<CloudinaryCleanupResult> {
   const path = `videos/${item.id}`;
   try {
     const ref = doc(db, 'videos', item.id);
     const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
     const existingSnap = !isNew ? await getDoc(ref) : null;
+    const prevUrls = existingSnap?.exists()
+      ? collectMediaUrls(existingSnap.data() as Record<string, unknown>)
+      : [];
     await setDoc(
       ref,
       stripUndefined({
@@ -1047,13 +1338,17 @@ export async function upsertVideo(item: CollegeVideo, isNew: boolean): Promise<v
       })
     );
     clearCachedPortalData(false);
+    const cleanup = !isNew
+      ? await cleanupReplacedCloudinaryUrls(prevUrls, collectMediaUrls(rest as Record<string, unknown>))
+      : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
-export async function deleteVideo(id: string): Promise<void> {
+export async function deleteVideo(id: string): Promise<CloudinaryCleanupResult> {
   const path = `videos/${id}`;
   try {
     const ref = doc(db, 'videos', id);
@@ -1063,10 +1358,110 @@ export async function deleteVideo(id: string): Promise<void> {
       : [];
     await deleteDoc(ref);
     clearCachedPortalData(false);
-    if (mediaUrls.length > 0) {
-      await deleteCloudinaryAssets(mediaUrls);
-    }
+    const cleanup =
+      mediaUrls.length > 0 ? await deleteCloudinaryAssets(mediaUrls) : EMPTY_CLEANUP;
     await invalidateServerCache();
+    return cleanup;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertDrawing(
+  item: DrawingItem,
+  isNew: boolean
+): Promise<CloudinaryCleanupResult> {
+  const path = `drawings/${item.id}`;
+  try {
+    const ref = doc(db, 'drawings', item.id);
+    const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
+    const existingSnap = !isNew ? await getDoc(ref) : null;
+    const prevUrls = existingSnap?.exists()
+      ? collectMediaUrls(existingSnap.data() as Record<string, unknown>)
+      : [];
+    await setDoc(
+      ref,
+      stripUndefined({
+        ...rest,
+        createdAt: existingSnap?.exists() ? existingSnap.data()?.createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    clearCachedPortalData(false);
+    const cleanup = !isNew
+      ? await cleanupReplacedCloudinaryUrls(prevUrls, collectMediaUrls(rest as Record<string, unknown>))
+      : EMPTY_CLEANUP;
+    await invalidateServerCache();
+    return cleanup;
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteDrawing(id: string): Promise<CloudinaryCleanupResult> {
+  const path = `drawings/${id}`;
+  try {
+    const ref = doc(db, 'drawings', id);
+    const snap = await getDoc(ref).catch(() => null);
+    const mediaUrls = snap?.exists()
+      ? collectMediaUrls(snap.data() as Record<string, unknown>)
+      : [];
+    await deleteDoc(ref);
+    clearCachedPortalData(false);
+    const cleanup =
+      mediaUrls.length > 0 ? await deleteCloudinaryAssets(mediaUrls) : EMPTY_CLEANUP;
+    await invalidateServerCache();
+    return cleanup;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertAchievement(
+  item: AchievementPhoto,
+  isNew: boolean
+): Promise<CloudinaryCleanupResult> {
+  const path = `achievements/${item.id}`;
+  try {
+    const ref = doc(db, 'achievements', item.id);
+    const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
+    const existingSnap = !isNew ? await getDoc(ref) : null;
+    const prevUrls = existingSnap?.exists()
+      ? collectMediaUrls(existingSnap.data() as Record<string, unknown>)
+      : [];
+    await setDoc(
+      ref,
+      stripUndefined({
+        ...rest,
+        createdAt: existingSnap?.exists() ? existingSnap.data()?.createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    clearCachedPortalData(false);
+    const cleanup = !isNew
+      ? await cleanupReplacedCloudinaryUrls(prevUrls, collectMediaUrls(rest as Record<string, unknown>))
+      : EMPTY_CLEANUP;
+    await invalidateServerCache();
+    return cleanup;
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAchievement(id: string): Promise<CloudinaryCleanupResult> {
+  const path = `achievements/${id}`;
+  try {
+    const ref = doc(db, 'achievements', id);
+    const snap = await getDoc(ref).catch(() => null);
+    const mediaUrls = snap?.exists()
+      ? collectMediaUrls(snap.data() as Record<string, unknown>)
+      : [];
+    await deleteDoc(ref);
+    clearCachedPortalData(false);
+    const cleanup =
+      mediaUrls.length > 0 ? await deleteCloudinaryAssets(mediaUrls) : EMPTY_CLEANUP;
+    await invalidateServerCache();
+    return cleanup;
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1117,12 +1512,21 @@ function uploadWithXhr(
 
     xhr.onload = () => {
       if (xhr.status < 200 || xhr.status >= 300) {
+        let cloudinaryMsg = '';
+        try {
+          const parsed = JSON.parse(xhr.responseText) as { error?: { message?: string } };
+          cloudinaryMsg = parsed.error?.message?.trim() ?? '';
+        } catch {
+          /* ignore non-JSON error body */
+        }
         finish(() =>
           reject(
             new Error(
-              label === 'video'
-                ? 'Video upload failed. Check Cloud Name, unsigned Preset, and video size limits.'
-                : 'Cloudinary upload failed. Check Cloud Name and unsigned Upload Preset.'
+              cloudinaryMsg
+                ? `Cloudinary ${label} upload failed (${xhr.status}): ${cloudinaryMsg}`
+                : label === 'video'
+                  ? `Video upload failed (HTTP ${xhr.status}). Check Cloudinary configuration and video size limits.`
+                  : `Cloudinary image upload failed (HTTP ${xhr.status}). Check Cloudinary configuration and try again.`
             )
           )
         );
@@ -1163,6 +1567,7 @@ export async function uploadToCloudinary(
   const formData = new FormData();
   formData.append('file', file);
   formData.append('upload_preset', uploadPreset);
+  formData.append('folder', 'ghs_school/images');
   return uploadWithXhr(
     `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
     formData,
@@ -1304,13 +1709,21 @@ export async function uploadVideoToFirebase(
 
 let cachedServerCloudinaryReady: boolean | null = null;
 
-export async function checkServerCloudinaryStatus(forceFresh = false): Promise<boolean> {
+export interface ServerCloudinaryStatusDetail {
+  configured: boolean;
+  missingKeys?: string[];
+  reason?: string;
+}
+
+export async function checkServerCloudinaryStatusDetailed(
+  forceFresh = false
+): Promise<ServerCloudinaryStatusDetail> {
   if (!forceFresh && cachedServerCloudinaryReady === true) {
-    return true;
+    return { configured: true };
   }
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 3000);
+    const timer = window.setTimeout(() => controller.abort(), 10000);
     const res = await fetch('/api/cloudinary/status', {
       method: 'GET',
       cache: 'no-store',
@@ -1319,15 +1732,45 @@ export async function checkServerCloudinaryStatus(forceFresh = false): Promise<b
     window.clearTimeout(timer);
     if (!res.ok) {
       cachedServerCloudinaryReady = false;
-      return false;
+      return {
+        configured: false,
+        reason: `Server API returned HTTP ${res.status} (check Netlify Functions logs).`,
+      };
     }
-    const data = (await res.json()) as { configured?: boolean };
-    cachedServerCloudinaryReady = Boolean(data.configured);
-    return cachedServerCloudinaryReady;
-  } catch {
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      cachedServerCloudinaryReady = false;
+      return {
+        configured: false,
+        reason: 'API route returned HTML instead of JSON (Netlify function routing mismatch).',
+      };
+    }
+    const data = (await res.json()) as { configured?: boolean; missingKeys?: string[] };
+    const configured = Boolean(data.configured);
+    cachedServerCloudinaryReady = configured;
+    if (!configured && Array.isArray(data.missingKeys) && data.missingKeys.length > 0) {
+      return {
+        configured: false,
+        missingKeys: data.missingKeys,
+        reason: `Missing in server environment: ${data.missingKeys.join(', ')}`,
+      };
+    }
+    return { configured };
+  } catch (err) {
     cachedServerCloudinaryReady = false;
-    return false;
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    return {
+      configured: false,
+      reason: isAbort
+        ? 'Server status check timed out after 10s.'
+        : 'Could not reach /api/cloudinary/status endpoint.',
+    };
   }
+}
+
+export async function checkServerCloudinaryStatus(forceFresh = false): Promise<boolean> {
+  const detail = await checkServerCloudinaryStatusDetailed(forceFresh);
+  return detail.configured;
 }
 
 async function uploadViaSignedCloudinary(
@@ -1367,11 +1810,18 @@ async function uploadViaSignedCloudinary(
   }
 
   if (!signRes || !signRes.ok) {
+    if (!signRes || signRes.status === 404 || signRes.status === 502 || signRes.status === 503) {
+      cachedServerCloudinaryReady = null;
+    }
     let errMsg = `Server upload signing failed (${signRes?.status ?? 'network'}).`;
     if (signRes) {
       try {
-        const errData = (await signRes.json()) as { error?: string };
-        if (errData.error) errMsg = errData.error;
+        const errData = (await signRes.json()) as { error?: string; missingKeys?: string[] };
+        if (errData.error) {
+          errMsg = errData.error;
+        } else if (Array.isArray(errData.missingKeys) && errData.missingKeys.length > 0) {
+          errMsg = `Missing in server environment: ${errData.missingKeys.join(', ')}`;
+        }
       } catch {
         /* ignore non-JSON body */
       }
@@ -1379,19 +1829,30 @@ async function uploadViaSignedCloudinary(
     throw new Error(errMsg);
   }
 
+  const contentType = signRes.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/json')) {
+    cachedServerCloudinaryReady = false;
+    throw new Error(
+      'Upload signing endpoint (/api/cloudinary/sign) returned HTML instead of JSON. Redeploy latest Netlify Functions.'
+    );
+  }
+
   const signed = (await signRes.json()) as {
-    cloudName: string;
-    apiKey: string;
-    timestamp: number;
-    folder: string;
-    signature: string;
+    cloudName?: string;
+    apiKey?: string;
+    timestamp?: number;
+    folder?: string;
+    signature?: string;
   };
+  if (!signed.cloudName || !signed.apiKey || !signed.signature || !signed.timestamp) {
+    throw new Error('Server upload signature response was incomplete.');
+  }
 
   const formData = new FormData();
   formData.append('file', file);
   formData.append('api_key', signed.apiKey);
   formData.append('timestamp', String(signed.timestamp));
-  formData.append('folder', signed.folder);
+  formData.append('folder', signed.folder ?? (resourceType === 'video' ? 'ghs_school/videos' : 'ghs_school/images'));
   formData.append('signature', signed.signature);
 
   return uploadWithXhr(
@@ -1453,13 +1914,17 @@ export async function uploadPortalImage(
   }
 
   // Prefer secure server-signed Cloudinary upload (API secret stays on server)
-  const serverReady = auth.currentUser ? await checkServerCloudinaryStatus() : false;
+  const serverDetail = auth.currentUser
+    ? await checkServerCloudinaryStatusDetailed(false)
+    : { configured: false };
+  const serverReady = serverDetail.configured;
 
   if (!serverReady && auth.currentUser && !hasCloudinary) {
     const bucketReady = await checkFirebaseStorageBucket();
     if (bucketReady === false) {
+      const reasonSuffix = serverDetail.reason ? ` (${serverDetail.reason})` : '';
       throw new Error(
-        `Upload setup required: add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY & CLOUDINARY_API_SECRET in AI Studio Settings → Secrets, or enable Firebase Storage.`
+        `Upload setup required${reasonSuffix}. Verify CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY & CLOUDINARY_API_SECRET are configured on the server/Netlify and redeploy.`
       );
     }
   }
@@ -1503,7 +1968,7 @@ export async function uploadPortalVideo(
   const hasCloudinary = Boolean(cloudName?.trim() && uploadPreset?.trim());
   if (!auth.currentUser && !hasCloudinary) {
     throw new Error(
-      'Please sign in with the authorized school Google Admin account to upload videos securely, or paste a YouTube link.'
+      'Please sign in with the authorized school Google Admin account to upload videos securely.'
     );
   }
 
@@ -1512,13 +1977,17 @@ export async function uploadPortalVideo(
     throw new Error(fileErr);
   }
 
-  const serverReady = auth.currentUser ? await checkServerCloudinaryStatus() : false;
+  const serverDetail = auth.currentUser
+    ? await checkServerCloudinaryStatusDetailed(false)
+    : { configured: false };
+  const serverReady = serverDetail.configured;
 
   if (!serverReady && auth.currentUser && !hasCloudinary) {
     const bucketReady = await checkFirebaseStorageBucket();
     if (bucketReady === false) {
+      const reasonSuffix = serverDetail.reason ? ` (${serverDetail.reason})` : '';
       throw new Error(
-        `Upload setup required: add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY & CLOUDINARY_API_SECRET in AI Studio Settings → Secrets, paste a YouTube link, or enable Firebase Storage.`
+        `Upload setup required${reasonSuffix}. Verify CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY & CLOUDINARY_API_SECRET on the server/Netlify (and redeploy), or enable Firebase Storage.`
       );
     }
   }
@@ -1554,6 +2023,7 @@ export async function uploadVideoToCloudinary(
   const formData = new FormData();
   formData.append('file', file);
   formData.append('upload_preset', uploadPreset);
+  formData.append('folder', 'ghs_school/videos');
   return uploadWithXhr(
     `https://api.cloudinary.com/v1_1/${cloudName}/video/upload`,
     formData,

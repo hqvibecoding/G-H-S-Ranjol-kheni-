@@ -4,12 +4,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { GoogleGenAI } from '@google/genai';
+import { verifyFirebaseIdToken } from './server/firebaseJwtVerify.ts';
 import {
   createSignedDestroyParams,
   createSignedUploadParams,
   extractCloudinaryAsset,
+  getMissingCloudinaryEnvKeys,
   parseResourceType,
   readCloudinaryEnv,
 } from './server/cloudinarySign.ts';
@@ -18,6 +19,40 @@ import {
   fetchPublicPortalFromFirestoreRest,
 } from './server/publicPortalCache.ts';
 
+import {
+  AttemptCooldownTracker,
+  buildModelAttempts,
+  buildSchoolSystemInstruction,
+  buildVerifiedSchoolFallback,
+  classifyQueryBudget,
+  collectCandidateGeminiKeys,
+  formatPortalContextSummary,
+  isQuotaOrRateLimitError,
+  sanitizeMessages,
+  shouldUseWebSearch,
+  splitTextIntoStreamChunks,
+} from './server/aiChatHelper.ts';
+import type { PublicPortalPayload } from './server/publicPortalCache.ts';
+
+const SERVER_BACKUP_GEMINI_KEYS: string[] = [];
+
+const cooldownTracker = new AttemptCooldownTracker();
+const aiClientsByKey = new Map<string, GoogleGenAI>();
+function getAiClient(apiKey: string): GoogleGenAI {
+  let client = aiClientsByKey.get(apiKey);
+  if (!client) {
+    client = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        timeout: 25000,
+      },
+    });
+    aiClientsByKey.set(apiKey, client);
+  }
+  return client;
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
 const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as {
@@ -25,14 +60,12 @@ const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) a
   firestoreDatabaseId?: string;
 };
 
-const BOOTSTRAPPED_ADMIN_EMAIL = 'hellovibecoding@gmail.com';
+const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'hellovibecoding@gmail.com',
+  'manjunathanr123456@gmail.com',
+  'vishnusinghthakur.n@gmail.com',
+];
 const PORT = Number(process.env.PORT) || 3000;
-
-// Initialize Firebase Admin strictly with projectId (no IAM required for verifyIdToken)
-const adminApp = getApps().length
-  ? getApp()
-  : initializeApp({ projectId: firebaseConfig.projectId });
-const adminAuth = getAuth(adminApp);
 
 const portalCache = createPublicPortalCache({
   ttlMs: 60_000, // 1 min fresh cache (20,000+ users trigger only 1 Firestore batch/min)
@@ -111,14 +144,14 @@ async function verifyAdminRequest(
 
   let decoded: { uid: string; email?: string; email_verified?: boolean };
   try {
-    decoded = await adminAuth.verifyIdToken(idToken);
+    decoded = await verifyFirebaseIdToken(idToken, firebaseConfig.projectId ?? '');
   } catch {
     res.status(401).json({ error: 'Invalid or expired sign-in session. Please sign in again.' });
     return null;
   }
 
   const email = (decoded.email ?? '').toLowerCase();
-  if (decoded.email_verified !== true || email !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+  if (decoded.email_verified !== true || !BOOTSTRAPPED_ADMIN_EMAILS.includes(email)) {
     res.status(403).json({
       error: 'Only the authorized school administrator can perform this action.',
     });
@@ -135,31 +168,41 @@ app.get('/api/health', (_req, res) => {
 
 // Public non-sensitive status check (never exposes cloud name, API key, or secret)
 app.get('/api/cloudinary/status', (_req, res) => {
-  const configured = Boolean(readCloudinaryEnv(process.env));
+  const missingKeys = getMissingCloudinaryEnvKeys(process.env);
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ configured });
+  res.json({
+    configured: missingKeys.length === 0,
+    ...(missingKeys.length > 0 ? { missingKeys } : {}),
+  });
 });
+
+let cachedPortalSnapshotVersion = -1;
+let cachedPortalJson = '';
+let cachedPortalEtag = '';
 
 // High-concurrency CDN-cacheable public portal snapshot (protects Firestore quota for 20,000+ visitors)
 app.get('/api/public-portal', async (req, res) => {
   try {
     const result = await portalCache.get();
-    const json = JSON.stringify(result.value);
-    const etag = `"${crypto.createHash('sha1').update(json).digest('hex').slice(0, 16)}"`;
+    if (result.version !== cachedPortalSnapshotVersion || !cachedPortalJson) {
+      cachedPortalJson = JSON.stringify(result.value);
+      cachedPortalEtag = `"${crypto.createHash('sha1').update(cachedPortalJson).digest('hex').slice(0, 16)}"`;
+      cachedPortalSnapshotVersion = result.version;
+    }
 
     res.setHeader(
       'Cache-Control',
       'public, max-age=60, s-maxage=120, stale-while-revalidate=600'
     );
-    res.setHeader('ETag', etag);
+    res.setHeader('ETag', cachedPortalEtag);
 
-    if (req.headers['if-none-match'] === etag) {
+    if (req.headers['if-none-match'] === cachedPortalEtag) {
       res.status(304).end();
       return;
     }
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.status(200).send(json);
+    res.status(200).send(cachedPortalJson);
   } catch {
     res.status(503).json({
       error: 'School portal data is temporarily busy. Please try again in a moment.',
@@ -176,7 +219,188 @@ app.post('/api/public-portal/invalidate', async (req, res) => {
     return;
   }
   portalCache.invalidate();
+  cachedPortalSnapshotVersion = -1;
+  cachedPortalJson = '';
+  cachedPortalEtag = '';
   res.json({ invalidated: true });
+});
+
+// Higher per-IP burst cap so shared school Wi-Fi / mobile NAT users are not falsely blocked
+const CHAT_MAX_PER_WINDOW = 20;
+
+// AI Chat Assistant endpoint for Government High School Ranjolkheni with SSE Streaming & Search Grounding
+app.post('/api/ai/chat', async (req, res) => {
+  let clientDisconnected = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientDisconnected = true;
+    }
+  });
+
+  try {
+    const clientIp = req.ip || 'anonymous';
+    if (isRateLimited(`chat:${clientIp}`, CHAT_MAX_PER_WINDOW)) {
+      res.status(429).json({
+        error: 'Too many messages sent in a short time. Please wait a minute and try again.',
+      });
+      return;
+    }
+
+    const messages = sanitizeMessages(req.body?.messages);
+    if (messages.length === 0) {
+      res.status(400).json({ error: 'Please enter a valid message.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Content-Encoding', 'identity');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const writeSse = (payload: unknown) => {
+      if (clientDisconnected || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      (res as Response & { flush?: () => void }).flush?.();
+    };
+
+    let portalData: PublicPortalPayload | null = portalCache.peek();
+    if (!portalData) {
+      // Wait up to 1500ms on cold start so the very first question has full teacher & school records
+      try {
+        const portalResult = await Promise.race([
+          portalCache.get(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+        ]);
+        portalData = portalResult ? portalResult.value : null;
+      } catch {
+        portalData = null;
+      }
+    } else {
+      // Keep cache warm in background without blocking the first AI token
+      void portalCache.get().catch(() => undefined);
+    }
+
+    const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const useWebSearch = shouldUseWebSearch(lastUserMessage);
+    const budgetTier = classifyQueryBudget(lastUserMessage);
+    const portalSummary = formatPortalContextSummary(portalData);
+    const systemInstruction = buildSchoolSystemInstruction(portalSummary, budgetTier, useWebSearch);
+
+    const conversationText = messages
+      .map((m) => `${m.role === 'user' ? 'Visitor' : 'Assistant'}: ${m.content}`)
+      .join('\n');
+
+    if (useWebSearch && !res.writableEnded && !clientDisconnected) {
+      writeSse({ searching: true, status: 'Searching official education & web sources...' });
+    }
+
+    const candidateKeys = collectCandidateGeminiKeys(process.env, SERVER_BACKUP_GEMINI_KEYS);
+    const attempts = buildModelAttempts(candidateKeys, useWebSearch, cooldownTracker);
+
+    let streamedAnyText = false;
+    let sawQuotaError = false;
+    const sources: Array<{ url: string; title?: string }> = [];
+
+    for (const attempt of attempts) {
+      if (clientDisconnected || res.writableEnded) break;
+      try {
+        const attemptStart = Date.now();
+        let recordedLatency = false;
+        const client = getAiClient(attempt.apiKey);
+        const stream = await client.interactions.create(
+          {
+            model: attempt.model,
+            input: `${conversationText}\nAssistant:`,
+            system_instruction: systemInstruction,
+            ...(attempt.withSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
+            ...(attempt.model === 'gemini-helium'
+              ? { generation_config: { thinking_level: 'minimal' as const } }
+              : {}),
+            stream: true,
+            store: false,
+          },
+          { retries: { strategy: 'none' } } as unknown as Record<string, unknown>
+        );
+
+        for await (const event of stream) {
+          if (clientDisconnected || res.writableEnded) break;
+          if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+            if (!recordedLatency) {
+              recordedLatency = true;
+              cooldownTracker.recordSuccess(attempt, Date.now() - attemptStart);
+            }
+            streamedAnyText = true;
+            writeSse({ text: event.delta.text });
+          }
+          if (event.event_type === 'interaction.completed' && event.interaction?.steps) {
+            for (const step of event.interaction.steps) {
+              if (step.type === 'model_output') {
+                for (const block of step.content ?? []) {
+                  if (block.type === 'text') {
+                    for (const ann of block.annotations ?? []) {
+                      if (ann.type === 'url_citation' && ann.url) {
+                        sources.push({ url: ann.url, title: ann.title });
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        if (streamedAnyText || clientDisconnected) {
+          break;
+        }
+      } catch (attemptErr) {
+        cooldownTracker.markFailure(attempt, attemptErr);
+        if (isQuotaOrRateLimitError(attemptErr)) {
+          sawQuotaError = true;
+        }
+        const msg = attemptErr instanceof Error ? attemptErr.message : String(attemptErr ?? '');
+        console.warn(`AI attempt failed (${attempt.model}, search=${attempt.withSearch}):`, msg);
+
+        // If chunks were already streamed to client and stream broke mid-way, abort cleanly with error
+        if (streamedAnyText) {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ error: 'Response stream was interrupted. Please try again.' })}\n\n`);
+            res.end();
+          }
+          return;
+        }
+      }
+    }
+
+    if (!streamedAnyText && !clientDisconnected && !res.writableEnded) {
+      const fallbackReply = buildVerifiedSchoolFallback(lastUserMessage, portalData, sawQuotaError);
+      const chunks = splitTextIntoStreamChunks(fallbackReply, 2);
+      for (const chunk of chunks) {
+        if (clientDisconnected || res.writableEnded) break;
+        writeSse({ text: chunk });
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
+    }
+
+    if (sources.length > 0 && !res.writableEnded && !clientDisconnected) {
+      writeSse({ sources });
+    }
+
+    if (!res.writableEnded) {
+      res.write(`data: [DONE]\n\n`);
+      res.end();
+    }
+  } catch (err) {
+    const errMessage = err instanceof Error ? err.message : String(err ?? '');
+    console.error('AI Chat Stream Error:', errMessage);
+    if (!res.writableEnded) {
+      res.write(
+        `data: ${JSON.stringify({ error: 'AI assistant is temporarily busy. Please try again in a moment.' })}\n\n`
+      );
+      res.end();
+    }
+  }
 });
 
 // Authenticated server-side upload signing endpoint (API secret never leaves the server)
@@ -257,6 +481,7 @@ app.post('/api/cloudinary/delete', async (req, res) => {
 
   let deleted = 0;
   let failed = 0;
+  let lastError: string | undefined;
 
   await Promise.all(
     Array.from(assetMap.values()).map(async (asset) => {
@@ -266,6 +491,7 @@ app.post('/api/cloudinary/delete', async (req, res) => {
         asset.resourceType
       );
       const body = new URLSearchParams({
+        invalidate: signed.invalidate ? 'true' : 'false',
         public_id: signed.publicId,
         timestamp: String(signed.timestamp),
         api_key: signed.apiKey,
@@ -281,24 +507,34 @@ app.post('/api/cloudinary/delete', async (req, res) => {
             signal: AbortSignal.timeout(8_000),
           }
         );
+        const json = (await resp.json().catch(() => ({}))) as {
+          result?: string;
+          error?: { message?: string };
+        };
         if (!resp.ok) {
           failed += 1;
+          lastError =
+            json.error?.message?.trim() ||
+            `Cloudinary delete returned HTTP ${resp.status}.`;
           return;
         }
-        const json = (await resp.json().catch(() => ({}))) as { result?: string };
         if (json.result === 'ok' || json.result === 'not found') {
           deleted += 1;
         } else {
           failed += 1;
+          lastError =
+            json.error?.message?.trim() ||
+            `Cloudinary returned unexpected result: ${json.result ?? 'unknown'}.`;
         }
       } catch {
         failed += 1;
+        lastError = 'Timed out or could not reach Cloudinary API during deletion.';
       }
     })
   );
 
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ deleted, failed, skipped });
+  res.json({ deleted, failed, skipped, ...(failed > 0 && lastError ? { lastError } : {}) });
 });
 
 // Clean JSON error handler (never leaks stack traces or malformed body HTML)
@@ -345,10 +581,34 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://localhost:${PORT}`);
+    // Pre-warm Firestore portal cache in background for instant first load & AI chat
+    void portalCache.get().catch(() => undefined);
   });
+
+  // Prevent 502 connection resets behind Cloud Run / reverse proxies during traffic spikes
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
+  const gracefulShutdown = (signal: string) => {
+    console.info(`Received ${signal}, shutting down gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught server exception:', err);
+});
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err);

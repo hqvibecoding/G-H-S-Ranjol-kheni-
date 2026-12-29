@@ -6,6 +6,7 @@ import {
   createSignedDestroyParams,
   createSignedUploadParams,
   extractCloudinaryAsset,
+  getMissingCloudinaryEnvKeys,
   parseResourceType,
   readCloudinaryEnv,
   resolveUploadFolder,
@@ -17,6 +18,10 @@ test('readCloudinaryEnv returns null when any required variable is missing', () 
     readCloudinaryEnv({ CLOUDINARY_CLOUD_NAME: 'demo', CLOUDINARY_API_KEY: '123' }),
     null
   );
+  assert.deepEqual(getMissingCloudinaryEnvKeys({ CLOUDINARY_CLOUD_NAME: 'demo' }), [
+    'CLOUDINARY_API_KEY',
+    'CLOUDINARY_API_SECRET',
+  ]);
   assert.deepEqual(
     readCloudinaryEnv({
       CLOUDINARY_CLOUD_NAME: ' demo ',
@@ -24,6 +29,14 @@ test('readCloudinaryEnv returns null when any required variable is missing', () 
       CLOUDINARY_API_SECRET: ' secret-val ',
     }),
     { cloudName: 'demo', apiKey: '123', apiSecret: 'secret-val' }
+  );
+  assert.deepEqual(
+    getMissingCloudinaryEnvKeys({
+      CLOUDINARY_CLOUD_NAME: 'demo',
+      CLOUDINARY_API_KEY: '123',
+      CLOUDINARY_API_SECRET: 'secret-val',
+    }),
+    []
   );
 });
 
@@ -125,7 +138,7 @@ test('extractCloudinaryAsset strictly validates cloudName, resourceType, and ghs
 test('createSignedDestroyParams matches Cloudinary destroy SHA-1 signature', () => {
   const expected = crypto
     .createHash('sha1')
-    .update('public_id=ghs_school/images/hero_1&timestamp=1700000000test_secret_value')
+    .update('invalidate=true&public_id=ghs_school/images/hero_1&timestamp=1700000000test_secret_value')
     .digest('hex');
 
   const signed = createSignedDestroyParams(
@@ -139,6 +152,7 @@ test('createSignedDestroyParams matches Cloudinary destroy SHA-1 signature', () 
     1700000000_000
   );
   assert.equal(signed.signature, expected);
+  assert.equal(signed.invalidate, true);
   assert.equal(signed.resourceType, 'image');
   assert.equal(signed.publicId, 'ghs_school/images/hero_1');
   assert.equal('apiSecret' in signed, false);

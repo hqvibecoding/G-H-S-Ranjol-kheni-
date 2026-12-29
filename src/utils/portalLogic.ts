@@ -1,8 +1,10 @@
 import type {
   AcademicResult,
+  AchievementPhoto,
   CollegeEvent,
   CollegeInfo,
   CollegeVideo,
+  DrawingItem,
   FacultyMember,
   SportsAchievement,
   StoryQuoteFont,
@@ -14,8 +16,18 @@ import type {
 
 export const FACULTY_PAGE_SIZE = 6;
 
-export const STAFF_ROLES = ['HR', 'High School', 'Clerk', 'Peon'] as const;
+export const STAFF_ROLES = ['HR', 'High School', 'Clerk', 'Peon', 'Cooking Staff'] as const;
 export type StaffRoleOption = (typeof STAFF_ROLES)[number];
+
+export const TEACHER_SUBJECTS = [
+  'Kannada',
+  'English',
+  'Hindi',
+  'Mathematics',
+  'Science',
+  'Social Science',
+] as const;
+export type TeacherSubjectOption = (typeof TEACHER_SUBJECTS)[number];
 
 export const TEACHING_LEVELS: TeachingLevel[] = [
   'Primary',
@@ -27,19 +39,43 @@ export const TEACHING_LEVELS: TeachingLevel[] = [
   'HR',
   'Clerk',
   'Peon',
+  'Cooking Staff',
 ];
 
 export function normalizeStaffRole(level: TeachingLevel | undefined): StaffRoleOption {
   if (level === 'HR') return 'HR';
   if (level === 'Clerk') return 'Clerk';
   if (level === 'Peon') return 'Peon';
+  if (level === 'Cooking Staff') return 'Cooking Staff';
   return 'High School';
+}
+
+export function isTeacherRole(level: TeachingLevel | undefined): boolean {
+  return normalizeStaffRole(level) === 'High School';
+}
+
+export function isPresetTeacherSubject(subject: string | undefined): boolean {
+  const normalized = (subject ?? '').trim().toLowerCase();
+  if (!normalized) return false;
+  return TEACHER_SUBJECTS.some((item) => item.toLowerCase() === normalized);
 }
 
 export function isSpecialStaffRole(
   level: TeachingLevel | undefined
-): level is 'HR' | 'Clerk' | 'Peon' {
-  return level === 'HR' || level === 'Clerk' || level === 'Peon';
+): level is 'HR' | 'Clerk' | 'Peon' | 'Cooking Staff' {
+  return (
+    level === 'HR' ||
+    level === 'Clerk' ||
+    level === 'Peon' ||
+    level === 'Cooking Staff'
+  );
+}
+
+export function getStaffRoleBadgeLabel(
+  level: 'HR' | 'Clerk' | 'Peon' | 'Cooking Staff'
+): string {
+  if (level === 'Cooking Staff') return 'Cooking';
+  return level;
 }
 
 export function getStaffRoleSortRank(level: TeachingLevel | undefined): number {
@@ -53,15 +89,17 @@ export function getStaffRoleSortRank(level: TeachingLevel | undefined): number {
       return 2;
     case 'Peon':
       return 3;
+    case 'Cooking Staff':
+      return 4;
   }
 }
 
 export function sortFacultyByRoleOrder(faculty: FacultyMember[]): FacultyMember[] {
   return [...faculty].sort((a, b) => {
-    const rankDiff = getStaffRoleSortRank(a.teachingLevel) - getStaffRoleSortRank(b.teachingLevel);
-    if (rankDiff !== 0) return rankDiff;
     const orderDiff = (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
     if (orderDiff !== 0) return orderDiff;
+    const rankDiff = getStaffRoleSortRank(a.teachingLevel) - getStaffRoleSortRank(b.teachingLevel);
+    if (rankDiff !== 0) return rankDiff;
     return a.fullName.localeCompare(b.fullName);
   });
 }
@@ -198,6 +236,34 @@ export function optimizeCloudinaryUrl(
   return `${prefix}${parts.join(',')}/${rest}`;
 }
 
+/**
+ * Generates a responsive Cloudinary srcset so low-end phones download compact
+ * mobile-sized WebP/AVIF assets instead of full desktop widths.
+ */
+export function buildCloudinarySrcSet(
+  rawUrl: string | undefined,
+  widths: number[],
+  options: Omit<CloudinaryTransformOptions, 'width'> = {}
+): string | undefined {
+  if (!rawUrl) return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed.includes('res.cloudinary.com/') || !trimmed.includes('/image/upload/')) {
+    return undefined;
+  }
+  const uniqueWidths = Array.from(
+    new Set(widths.map((w) => Math.round(w)).filter((w) => Number.isFinite(w) && w > 0))
+  ).sort((a, b) => a - b);
+  if (uniqueWidths.length < 2) return undefined;
+  const entries = uniqueWidths.map(
+    (width) => `${optimizeCloudinaryUrl(trimmed, { ...options, width })} ${width}w`
+  );
+  // If optimizeCloudinaryUrl returned identical URLs (e.g. already transformed), omit srcSet
+  const first = entries[0]?.split(' ')[0];
+  const last = entries[entries.length - 1]?.split(' ')[0];
+  if (!first || first === last) return undefined;
+  return entries.join(', ');
+}
+
 export function getHeroImages(
   info: Pick<CollegeInfo, 'heroImageUrl' | 'heroImages'>,
   fallbackUrl: string
@@ -294,14 +360,146 @@ export function parseVideoSource(rawUrl: string | undefined): ParsedVideoSource 
   }
 }
 
+/**
+ * Automatically derives a crisp JPEG frame thumbnail from any Cloudinary video upload URL
+ * so uploaded videos always display a frame from the video itself without manual poster uploads.
+ */
+export function deriveCloudinaryVideoThumbnail(rawUrl: string | undefined): string | undefined {
+  if (!rawUrl || !isSafeMediaUrl(rawUrl)) return undefined;
+  try {
+    const url = new URL(rawUrl.trim());
+    if (url.hostname.toLowerCase() !== 'res.cloudinary.com') return undefined;
+    const marker = '/video/upload/';
+    const idx = url.pathname.indexOf(marker);
+    if (idx === -1) return undefined;
+
+    const prefix = url.pathname.slice(0, idx + marker.length);
+    const rest = url.pathname.slice(idx + marker.length).replace(/^\/+/, '');
+    if (!rest) return undefined;
+
+    const segments = rest.split('/').filter(Boolean);
+    const versionIdx = segments.findIndex((seg) => /^v\d+$/.test(seg));
+    let assetSegments: string[];
+    if (versionIdx >= 0) {
+      assetSegments = segments.slice(versionIdx);
+    } else {
+      let startIdx = 0;
+      while (
+        startIdx < segments.length - 1 &&
+        /(?:^|,)(?:f_|q_|w_|h_|c_|g_|so_|dpr_)/.test(segments[startIdx])
+      ) {
+        startIdx += 1;
+      }
+      assetSegments = segments.slice(startIdx);
+    }
+    if (assetSegments.length === 0) return undefined;
+
+    const lastIdx = assetSegments.length - 1;
+    assetSegments[lastIdx] = `${assetSegments[lastIdx].replace(/\.[a-z0-9]+$/i, '')}.jpg`;
+
+    return `${url.origin}${prefix}f_jpg,q_auto,w_960,c_limit/${assetSegments.join('/')}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Resolves the poster thumbnail for a video, automatically deriving the video's own
+ * frame thumbnail for uploaded videos when no separate poster URL is needed.
+ */
+export function resolveVideoThumbnailUrl(
+  video: Pick<CollegeVideo, 'videoUrl' | 'thumbnailUrl'>
+): string | undefined {
+  const parsed = parseVideoSource(video.videoUrl);
+  if (parsed.kind === 'direct') {
+    const derived = deriveCloudinaryVideoThumbnail(parsed.srcUrl);
+    if (derived) return derived;
+  }
+  const explicit = (video.thumbnailUrl ?? '').trim();
+  if (explicit && isSafeMediaUrl(explicit)) {
+    return explicit;
+  }
+  if (parsed.kind === 'youtube') {
+    return parsed.thumbnailUrl;
+  }
+  return undefined;
+}
+
 export function sortResultBannersDescending(results: AcademicResult[]): AcademicResult[] {
-  return [...results].sort((a, b) => b.academicYear.localeCompare(a.academicYear));
+  return [...results].sort((a, b) => {
+    if (Boolean(a.isCurrent) !== Boolean(b.isCurrent)) {
+      return a.isCurrent ? -1 : 1;
+    }
+    return b.academicYear.localeCompare(a.academicYear);
+  });
 }
 
 export function getFeaturedResultBanner(results: AcademicResult[]): AcademicResult | null {
   if (results.length === 0) return null;
   const sorted = sortResultBannersDescending(results);
   return sorted.find((r) => r.isCurrent) ?? sorted[0] ?? null;
+}
+
+export function getOrderedResultBanners(results: AcademicResult[]): AcademicResult[] {
+  return sortResultBannersDescending(results);
+}
+
+export function getNextResultBannerIndex(current: number, total: number): number {
+  if (total <= 1) return 0;
+  return (Math.max(0, current) + 1) % total;
+}
+
+export function getPrevResultBannerIndex(current: number, total: number): number {
+  if (total <= 1) return 0;
+  return (Math.max(0, current) - 1 + total) % total;
+}
+
+export function sortDrawings(drawings: DrawingItem[]): DrawingItem[] {
+  return [...drawings].sort((a, b) =>
+    a.displayOrder !== b.displayOrder
+      ? a.displayOrder - b.displayOrder
+      : b.year.localeCompare(a.year)
+  );
+}
+
+export function filterDrawingsByType(
+  drawings: DrawingItem[],
+  filter: 'all' | 'image' | 'video'
+): DrawingItem[] {
+  const ordered = sortDrawings(drawings);
+  if (filter === 'all') return ordered;
+  return ordered.filter((item) => item.mediaType === filter);
+}
+
+export function sortAchievements(achievements: AchievementPhoto[]): AchievementPhoto[] {
+  return [...achievements].sort((a, b) =>
+    a.displayOrder !== b.displayOrder
+      ? a.displayOrder - b.displayOrder
+      : b.year.localeCompare(a.year)
+  );
+}
+
+export interface ResultDescriptionPreview {
+  firstLine: string;
+  hasExtraLines: boolean;
+  fullText: string;
+}
+
+export function getResultDescriptionPreview(rawText?: string | null): ResultDescriptionPreview {
+  const fullText = (rawText ?? '').trim();
+  if (!fullText) {
+    return { firstLine: '', hasExtraLines: false, fullText: '' };
+  }
+  const nonEmptyLines = fullText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const firstLine = nonEmptyLines[0] ?? '';
+  return {
+    firstLine,
+    hasExtraLines: nonEmptyLines.length > 1,
+    fullText,
+  };
 }
 
 export function sortVideos(videos: CollegeVideo[]): CollegeVideo[] {
@@ -402,7 +600,7 @@ export function getPaginatedFaculty(
   remainingCount: number;
   nextIncrement: number;
 } {
-  const sorted = [...facultyList].sort((a, b) => a.displayOrder - b.displayOrder);
+  const sorted = sortFacultyByRoleOrder(facultyList);
   const clampedCount = Math.max(0, Math.min(visibleCount, sorted.length));
   const visible = sorted.slice(0, clampedCount);
   const remainingCount = Math.max(0, sorted.length - clampedCount);
@@ -472,7 +670,119 @@ export function filterStudentsByBatch(
 }
 
 export function sortTimelineChronological(milestones: TimelineMilestone[]): TimelineMilestone[] {
-  return [...milestones].sort((a, b) => a.sortYear - b.sortYear);
+  return [...milestones].sort((a, b) => {
+    if (a.sortYear !== b.sortYear) return a.sortYear - b.sortYear;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export function inferSortYear(yearLabel: string, fallbackYear = 2026): number {
+  const match = (yearLabel ?? '').match(/\b(1[89]\d{2}|20\d{2}|2100)\b/);
+  if (match) {
+    const parsed = parseInt(match[1], 10);
+    if (parsed >= 1800 && parsed <= 2100) return parsed;
+  }
+  return fallbackYear;
+}
+
+export interface OfficialHistoryContext {
+  establishedYear?: number;
+  facultyCount?: number;
+  eventsCount?: number;
+  videosCount?: number;
+  achievementsCount?: number;
+  hasResults?: boolean;
+}
+
+/**
+ * Generates the curated, factual 1965–2026 institutional history timeline for
+ * Government High School, Ranjol Kheni using only verified school details and
+ * live portal records (no fabricated dates or facilities).
+ */
+export function buildOfficialSchoolHistory(
+  context: OfficialHistoryContext = {}
+): TimelineMilestone[] {
+  const estYear =
+    typeof context.establishedYear === 'number' &&
+    context.establishedYear >= 1800 &&
+    context.establishedYear <= 2026
+      ? context.establishedYear
+      : 1965;
+  const staffCount =
+    typeof context.facultyCount === 'number' && context.facultyCount > 0
+      ? context.facultyCount
+      : 13;
+
+  return [
+    {
+      id: 'tl_1965_founding',
+      year: String(estYear),
+      title: 'Foundation of Government High School, Ranjol Kheni',
+      category: 'Establishment',
+      description: `Established in ${estYear} in Ranjol Kheni, Taluk & District Bidar, Karnataka, beginning a glorious educational journey dedicated to rural education, discipline, character building, and accessible learning for local families.`,
+      sortYear: estYear,
+      isSample: false,
+    },
+    {
+      id: 'tl_60yrs_rural_legacy',
+      year: '60+ Years',
+      title: 'Six Decades of Rural Education & Generations of Alumni',
+      category: 'Milestone',
+      description:
+        'Over six decades of continuous educational service have strengthened rural education across Ranjol Kheni and surrounding villages—nurturing generations of alumni who carry forward the school’s legacy of knowledge, integrity, and hard work.',
+      sortYear: Math.max(estYear + 30, 1995),
+      isSample: false,
+    },
+    {
+      id: 'tl_2023_sslc_math',
+      year: '2023',
+      title: 'Taluka-Level SSLC Topper & National Mathematics Day',
+      category: 'Academic',
+      description:
+        'Celebrated our Taluka-level SSLC topper receiving a laptop award in recognition of outstanding board results. On 22 December 2023, the school hosted National Mathematics Day featuring quizzes, mathematical model exhibitions, Sudoku, rangoli, mental mathematics, and tributes to Srinivasa Ramanujan.',
+      sortYear: 2023,
+      isSample: false,
+    },
+    {
+      id: 'tl_2024_sslc_96',
+      year: '2023–24',
+      title: '96.29% SSLC Result & Taluk-Level Second Topper',
+      category: 'Academic',
+      description:
+        'Achieved a remarkable 96.29% overall SSLC result reflecting focused teaching and student perseverance. Our 2024 SSLC Taluk-Level Second Topper was honoured with a laptop by the Honourable MLA—a proud moment for students, parents, and teachers.',
+      sortYear: 2024,
+      isSample: false,
+    },
+    {
+      id: 'tl_2025_dsert_exhibition',
+      year: '2024–25',
+      title: 'State-Level Mathematics Exhibition (DSERT) & 80% SSLC Result',
+      category: 'Milestone',
+      description:
+        'Students proudly represented the school at the Rajya Stariya Bala Vaigyanika Pradarshini – 2025, organized by DSERT, Bengaluru, showcasing mathematical innovation, creativity, and problem-solving, while achieving an 80% overall SSLC result for 2024–25.',
+      sortYear: 2025,
+      isSample: false,
+    },
+    {
+      id: 'tl_2026_100_sslc',
+      year: '2025–26',
+      title: 'Historic 100% SSLC Board Result',
+      category: 'Academic',
+      description: `A landmark academic achievement with an outstanding 100% overall SSLC result—led by 1st Rank (98.08%) and 2nd Rank (94.56%)—guided by a dedicated team of ${staffCount} educators, leadership, and support staff committed to student success.`,
+      sortYear: 2026,
+      isSample: false,
+    },
+    {
+      id: 'tl_2026_digital_portal',
+      year: '2026',
+      title: 'Digital Legacy Portal & Active Campus Culture',
+      category: 'Cultural',
+      description:
+        'Launched the official digital school portal preserving our educators, achievements, results, and memories—alongside vibrant weekly Saturday Quiz Competitions, Independence Day, International Yoga Day, and National Mathematics Day celebrations.',
+      sortYear: 2027,
+      isSample: false,
+    },
+  ];
 }
 
 export function getSportRankOrder(rank: string): number {
@@ -533,9 +843,9 @@ export function validateFacultyInput(input: Partial<FacultyMember>): string | nu
     validateStringRange(input.subject, 'Subject', 2, 100) ||
     validateStringRange(input.department, 'Department', 2, 100) ||
     (!input.teachingLevel || !TEACHING_LEVELS.includes(input.teachingLevel)
-      ? 'Please select a valid role (HR, High School, Clerk, or Peon).'
+      ? 'Please select a valid role (HR, High School, Clerk, Peon, or Cooking Staff).'
       : null) ||
-    validateStringRange(input.shortIntro, 'Short introduction', 10, 400) ||
+    validateStringRange(input.shortIntro, 'Description', 1, 50000) ||
     validateStringRange(input.qualifications, 'Qualifications', 2, 300) ||
     (typeof input.experienceYears !== 'number' ||
     Number.isNaN(input.experienceYears) ||
@@ -544,8 +854,30 @@ export function validateFacultyInput(input: Partial<FacultyMember>): string | nu
       ? 'Experience years must be between 0 and 70.'
       : null) ||
     ((input.photoUrl ?? '').length > 1024 ? 'Photo URL exceeds 1024 characters.' : null) ||
+    ((input.achievements ?? '').length > 1000
+      ? 'Achievements summary must be at most 1000 characters.'
+      : null) ||
+    ((input.verifiedDetails ?? '').length > 800
+      ? 'Verified details must be at most 800 characters.'
+      : null) ||
     ((input.achievementPhotos ?? []).length > 6
       ? 'At most 6 achievement/certificate photos are allowed.'
+      : null) ||
+    ((input.achievementPhotos ?? []).some((u) => (u ?? '').length > 1024)
+      ? 'One of the certificate photo URLs exceeds 1024 characters.'
+      : null) ||
+    ((input.degreesAndCerts ?? []).length > 10
+      ? 'At most 10 degrees/certifications are allowed.'
+      : null) ||
+    ((input.degreesAndCerts ?? []).some((d) => (d ?? '').length > 1024)
+      ? 'One of the degree entries exceeds 1024 characters.'
+      : null) ||
+    (input.displayOrder !== undefined &&
+    (typeof input.displayOrder !== 'number' ||
+      Number.isNaN(input.displayOrder) ||
+      input.displayOrder < 0 ||
+      input.displayOrder > 1000)
+      ? 'Display order must be between 0 and 1000.'
       : null)
   );
 }
@@ -609,9 +941,9 @@ export function validateVideoInput(input: Partial<CollegeVideo>): string | null 
   return (
     validateStringRange(input.title, 'Video title', 2, 140) ||
     validateStringRange(input.eventName, 'Event name', 2, 100) ||
-    validateStringRange(input.videoUrl, 'Video URL', 5, 1024) ||
+    validateStringRange(input.videoUrl, 'Uploaded video', 5, 1024) ||
     (parsed.kind === 'invalid'
-      ? 'Enter a valid YouTube, Vimeo, or direct HTTPS MP4/WebM video URL.'
+      ? 'Please upload a valid MP4/WebM video from your gallery first.'
       : null) ||
     ((input.thumbnailUrl ?? '').length > 1024
       ? 'Thumbnail URL exceeds 1024 characters.'
@@ -619,6 +951,47 @@ export function validateVideoInput(input: Partial<CollegeVideo>): string | null 
     ((input.description ?? '').length > 600
       ? 'Short description must be at most 600 characters.'
       : null) ||
+    validateStringRange(input.year, 'Year', 4, 20) ||
+    (typeof input.displayOrder !== 'number' ||
+    Number.isNaN(input.displayOrder) ||
+    input.displayOrder < 0 ||
+    input.displayOrder > 1000
+      ? 'Display order must be between 0 and 1000.'
+      : null)
+  );
+}
+
+export function validateDrawingInput(input: Partial<DrawingItem>): string | null {
+  const validType = input.mediaType === 'image' || input.mediaType === 'video';
+  return (
+    validateStringRange(input.title, 'Drawing title', 2, 140) ||
+    (!validType ? 'Choose Photo or Video for the drawing item.' : null) ||
+    validateStringRange(input.mediaUrl, input.mediaType === 'video' ? 'Uploaded video' : 'Drawing photo', 5, 1024) ||
+    (!isSafeMediaUrl(input.mediaUrl)
+      ? 'Please upload a valid drawing photo or video from your gallery.'
+      : null) ||
+    ((input.thumbnailUrl ?? '').length > 1024 ? 'Thumbnail URL exceeds 1024 characters.' : null) ||
+    ((input.artistName ?? '').length > 100 ? 'Student/Artist name must be at most 100 characters.' : null) ||
+    ((input.medium ?? '').length > 80 ? 'Class/Medium must be at most 80 characters.' : null) ||
+    ((input.description ?? '').length > 600 ? 'Short description must be at most 600 characters.' : null) ||
+    validateStringRange(input.year, 'Year', 4, 20) ||
+    (typeof input.displayOrder !== 'number' ||
+    Number.isNaN(input.displayOrder) ||
+    input.displayOrder < 0 ||
+    input.displayOrder > 1000
+      ? 'Display order must be between 0 and 1000.'
+      : null)
+  );
+}
+
+export function validateAchievementInput(input: Partial<AchievementPhoto>): string | null {
+  return (
+    validateStringRange(input.title, 'Achievement title', 2, 140) ||
+    validateStringRange(input.photoUrl, 'Achievement photo', 5, 1024) ||
+    (!isSafeMediaUrl(input.photoUrl)
+      ? 'Please upload a valid achievement photo.'
+      : null) ||
+    ((input.description ?? '').length > 600 ? 'Short description must be at most 600 characters.' : null) ||
     validateStringRange(input.year, 'Year', 4, 20) ||
     (typeof input.displayOrder !== 'number' ||
     Number.isNaN(input.displayOrder) ||
@@ -651,7 +1024,7 @@ export function validateTimelineInput(input: Partial<TimelineMilestone>): string
     (!input.category || !TIMELINE_CATEGORIES.includes(input.category)
       ? 'Select a valid milestone category.'
       : null) ||
-    validateStringRange(input.description, 'Description', 5, 600) ||
+    validateStringRange(input.description, 'Description', 5, 1200) ||
     (typeof input.sortYear !== 'number' ||
     Number.isNaN(input.sortYear) ||
     input.sortYear < 1800 ||
@@ -725,7 +1098,8 @@ export function formatStorageErrorMessage(
 
 export function formatPortalErrorMessage(
   error: unknown,
-  authorizedAdminLabel?: string
+  authorizedAdminLabel?: string,
+  currentHostname?: string
 ): string {
   const adminTarget = authorizedAdminLabel?.trim() || 'the authorized school Google Admin account';
   const raw = error instanceof Error ? error.message : String(error ?? 'Operation failed.');
@@ -752,6 +1126,9 @@ export function formatPortalErrorMessage(
         }
         if (authorizedAdminLabel && email !== authorizedAdminLabel) {
           return `Signed in as ${email}, which is not authorized to modify Firestore. Please switch to ${adminTarget}.`;
+        }
+        if (authorizedAdminLabel && email === authorizedAdminLabel && (op === 'create' || op === 'update' || op === 'write')) {
+          return `Firestore rules rejected saving ${parsed.path ?? 'this record'}. Check field limits or publish the latest firestore.rules in Firebase Console.`;
         }
         if (!authorizedAdminLabel) {
           return `Signed in as ${email}, which is not authorized to modify Firestore. Please sign in with ${adminTarget}.`;
@@ -785,6 +1162,10 @@ export function formatPortalErrorMessage(
   if (lower.includes('auth/popup-blocked')) {
     return 'Sign-in popup was blocked by the browser. Please allow popups and try again.';
   }
+  if (lower.includes('auth/unauthorized-domain')) {
+    const hostLabel = currentHostname?.trim() || 'this app domain';
+    return `Domain not authorized for Google Sign-In (${hostLabel}). Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
   return raw;
 }
 
@@ -794,19 +1175,279 @@ export function countSampleRecords(data: {
   events: { isSample?: boolean }[];
   sports: { isSample?: boolean }[];
   videos: { isSample?: boolean }[];
+  drawings?: { isSample?: boolean }[];
+  achievements?: { isSample?: boolean }[];
   students: { isSample?: boolean }[];
   timeline: { isSample?: boolean }[];
 }): number {
-  const count = (arr: { isSample?: boolean }[]) =>
-    arr.reduce((acc, item) => acc + (item.isSample ? 1 : 0), 0);
+  const count = (arr?: { isSample?: boolean }[]) =>
+    (arr ?? []).reduce((acc, item) => acc + (item.isSample ? 1 : 0), 0);
   return (
     count(data.faculty) +
     count(data.academicResults) +
     count(data.events) +
     count(data.sports) +
     count(data.videos) +
+    count(data.drawings) +
+    count(data.achievements) +
     count(data.students) +
     count(data.timeline)
   );
 }
+
+export function getFacultyRoleMembers(
+  faculty: FacultyMember[],
+  role: TeachingLevel | undefined
+): FacultyMember[] {
+  const targetRole = normalizeStaffRole(role);
+  return sortFacultyByRoleOrder(faculty).filter(
+    (member) => normalizeStaffRole(member.teachingLevel) === targetRole
+  );
+}
+
+export function formatOrdinalPosition(position: number): string {
+  const n = Math.max(1, Math.round(position));
+  const mod100 = n % 100;
+  let suffix = 'th';
+  if (mod100 < 11 || mod100 > 13) {
+    if (n % 10 === 1) suffix = 'st';
+    else if (n % 10 === 2) suffix = 'nd';
+    else if (n % 10 === 3) suffix = 'rd';
+  }
+  return `#${n} (${n}${suffix})`;
+}
+
+export interface FacultyOrderUpdate {
+  id: string;
+  displayOrder: number;
+}
+
+/**
+ * Places `targetMember` at `desiredPosition` (1-indexed) inside the unified staff ranking
+ * (HR, Teacher, Clerk, Peon, Cooking Staff together) and returns only existing records whose displayOrder changes.
+ */
+export function computeFacultyOrderUpdates(
+  allFaculty: FacultyMember[],
+  targetMember: Pick<FacultyMember, 'id' | 'teachingLevel'>,
+  desiredPosition: number
+): { targetDisplayOrder: number; peerUpdates: FacultyOrderUpdate[] } {
+  const peers = sortFacultyByRoleOrder(allFaculty).filter((m) => m.id !== targetMember.id);
+  const clampedPos = Math.min(peers.length + 1, Math.max(1, Math.round(desiredPosition || peers.length + 1)));
+  const ordered = [
+    ...peers.slice(0, clampedPos - 1),
+    { id: targetMember.id, displayOrder: clampedPos },
+    ...peers.slice(clampedPos - 1),
+  ];
+
+  const existingOrderById = new Map<string, number>();
+  peers.forEach((m) => existingOrderById.set(m.id, m.displayOrder));
+
+  const peerUpdates: FacultyOrderUpdate[] = [];
+  ordered.forEach((item, idx) => {
+    const nextOrder = idx + 1;
+    if (item.id === targetMember.id) return;
+    if (existingOrderById.get(item.id) !== nextOrder) {
+      peerUpdates.push({ id: item.id, displayOrder: nextOrder });
+    }
+  });
+
+  return { targetDisplayOrder: clampedPos, peerUpdates };
+}
+
+/**
+ * Moves `draggedId` to `targetId`'s position inside the unified staff ranking
+ * (allows moving HR, Teacher, Clerk, Peon, and Cooking Staff freely relative to each other).
+ */
+export function reorderFacultyWithinRole(
+  allFaculty: FacultyMember[],
+  draggedId: string,
+  targetId: string
+): FacultyOrderUpdate[] {
+  if (!draggedId || !targetId || draggedId === targetId) return [];
+
+  const ordered = sortFacultyByRoleOrder(allFaculty);
+  const fromIdx = ordered.findIndex((m) => m.id === draggedId);
+  const toIdx = ordered.findIndex((m) => m.id === targetId);
+  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return [];
+
+  const next = [...ordered];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+
+  const updates: FacultyOrderUpdate[] = [];
+  next.forEach((member, idx) => {
+    const nextOrder = idx + 1;
+    if (member.displayOrder !== nextOrder) {
+      updates.push({ id: member.id, displayOrder: nextOrder });
+    }
+  });
+  return updates;
+}
+
+/**
+ * Moves a faculty member one slot up or down inside the unified staff ranking.
+ */
+export function moveFacultyStepWithinRole(
+  allFaculty: FacultyMember[],
+  memberId: string,
+  direction: 'up' | 'down'
+): FacultyOrderUpdate[] {
+  const ordered = sortFacultyByRoleOrder(allFaculty);
+  const idx = ordered.findIndex((m) => m.id === memberId);
+  if (idx === -1) return [];
+  const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= ordered.length) return [];
+  return reorderFacultyWithinRole(allFaculty, memberId, ordered[targetIdx].id);
+}
+
+/**
+ * Extracts a canonical `${resourceType}:${publicId}` key for managed Cloudinary URLs
+ * so a video URL and its derived `.jpg` frame thumbnail are recognized as the same asset.
+ */
+export function getManagedCloudinaryAssetKey(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (parsed.hostname.toLowerCase() !== 'res.cloudinary.com') return null;
+
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (segments.length < 4) return null;
+    const [, resourceType, deliveryType, ...rest] = segments;
+    if ((resourceType !== 'image' && resourceType !== 'video') || deliveryType !== 'upload') {
+      return null;
+    }
+
+    let idx = 0;
+    const versionIdx = rest.findIndex((seg) => /^v\d+$/.test(seg));
+    if (versionIdx >= 0) {
+      idx = versionIdx + 1;
+    } else {
+      while (
+        idx < rest.length - 1 &&
+        /(?:^|,)(?:f_|q_|w_|h_|c_|g_|so_|dpr_|fl_|e_|ar_)/.test(rest[idx])
+      ) {
+        idx += 1;
+      }
+    }
+
+    const joined = rest.slice(idx).join('/');
+    if (!joined.startsWith('ghs_school/images/') && !joined.startsWith('ghs_school/videos/')) {
+      return null;
+    }
+
+    const withoutExt = joined.replace(/\.[a-zA-Z0-9]{2,5}$/, '');
+    return `${resourceType}:${withoutExt}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Computes which previously saved Cloudinary URLs are genuinely orphaned after a record update,
+ * ensuring derived URLs sharing the same publicId as a retained asset are never deleted.
+ */
+export function filterReplacedCloudinaryUrls(
+  previousUrls: string[],
+  nextUrls: string[]
+): string[] {
+  const nextUrlSet = new Set(nextUrls.map((u) => u.trim()).filter(Boolean));
+  const nextKeySet = new Set(
+    nextUrls.map((u) => getManagedCloudinaryAssetKey(u)).filter((k): k is string => Boolean(k))
+  );
+
+  const removed: string[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const raw of previousUrls) {
+    const trimmed = raw.trim();
+    if (!trimmed || nextUrlSet.has(trimmed)) continue;
+    const assetKey = getManagedCloudinaryAssetKey(trimmed);
+    if (assetKey) {
+      if (nextKeySet.has(assetKey) || seenKeys.has(assetKey)) continue;
+      seenKeys.add(assetKey);
+    }
+    removed.push(trimmed);
+  }
+
+  return removed;
+}
+
+/**
+ * Checks whether a media URL (or another URL for the same managed Cloudinary asset) is referenced
+ * anywhere in the saved portal records before deleting unsaved assets from Cloudinary.
+ */
+export function isUrlReferencedInPortal(
+  rawUrl: string,
+  data: {
+    collegeInfo?: { heroImageUrl?: string; heroImages?: string[] };
+    faculty?: { photoUrl?: string; achievementPhotos?: string[] }[];
+    academicResults?: { bannerImageUrl?: string }[];
+    events?: { coverImageUrl?: string; galleryImages?: string[] }[];
+    sports?: { playerPhotoUrl?: string; awardPhotoUrl?: string }[];
+    videos?: { videoUrl?: string; thumbnailUrl?: string }[];
+    drawings?: { mediaUrl?: string; thumbnailUrl?: string }[];
+    achievements?: { photoUrl?: string }[];
+    students?: { photoUrl?: string }[];
+  }
+): boolean {
+  const target = rawUrl.trim();
+  if (!target) return false;
+  const targetKey = getManagedCloudinaryAssetKey(target);
+  const matches = (val?: string) => {
+    if (typeof val !== 'string') return false;
+    const clean = val.trim();
+    if (!clean) return false;
+    if (clean === target) return true;
+    return Boolean(targetKey && getManagedCloudinaryAssetKey(clean) === targetKey);
+  };
+  const listMatches = (arr?: string[]) => Array.isArray(arr) && arr.some(matches);
+
+  if (data.collegeInfo) {
+    if (matches(data.collegeInfo.heroImageUrl) || listMatches(data.collegeInfo.heroImages)) {
+      return true;
+    }
+  }
+  if (data.faculty?.some((f) => matches(f.photoUrl) || listMatches(f.achievementPhotos))) {
+    return true;
+  }
+  if (data.academicResults?.some((r) => matches(r.bannerImageUrl))) {
+    return true;
+  }
+  if (data.events?.some((e) => matches(e.coverImageUrl) || listMatches(e.galleryImages))) {
+    return true;
+  }
+  if (data.sports?.some((s) => matches(s.playerPhotoUrl) || matches(s.awardPhotoUrl))) {
+    return true;
+  }
+  if (data.videos?.some((v) => matches(v.videoUrl) || matches(v.thumbnailUrl))) {
+    return true;
+  }
+  if (data.drawings?.some((d) => matches(d.mediaUrl) || matches(d.thumbnailUrl))) {
+    return true;
+  }
+  if (data.achievements?.some((a) => matches(a.photoUrl))) {
+    return true;
+  }
+  if (data.students?.some((st) => matches(st.photoUrl))) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Builds a direct WhatsApp chat URL from a configured phone string,
+ * automatically prepending India country code (91) for 10-digit local numbers.
+ */
+export function buildWhatsAppUrl(rawPhone: string | undefined): string | null {
+  const digits = (rawPhone ?? '').replace(/\D/g, '');
+  if (digits.length < 10) return null;
+  const normalized = digits.length === 10 ? `91${digits}` : digits;
+  return `https://wa.me/${normalized}`;
+}
+
+
+
 

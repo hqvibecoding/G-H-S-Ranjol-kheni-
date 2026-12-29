@@ -36,9 +36,9 @@
         "department": { "type": "string", "minLength": 2, "maxLength": 100 },
         "teachingLevel": {
           "type": "string",
-          "enum": ["Primary", "Middle School", "High School", "Science", "Commerce", "Arts", "HR", "Clerk", "Peon"]
+          "enum": ["Primary", "Middle School", "High School", "Science", "Commerce", "Arts", "HR", "Clerk", "Peon", "Cooking Staff"]
         },
-        "shortIntro": { "type": "string", "minLength": 10, "maxLength": 400 },
+        "shortIntro": { "type": "string", "minLength": 1, "maxLength": 50000 },
         "qualifications": { "type": "string", "minLength": 2, "maxLength": 300 },
         "degreesAndCerts": { "type": "array" },
         "experienceYears": { "type": "number" },
@@ -143,6 +143,42 @@
       },
       "required": ["title", "eventName", "videoUrl", "year", "displayOrder", "isSample", "createdAt", "updatedAt"]
     },
+    "DrawingItem": {
+      "title": "DrawingItem",
+      "description": "Student drawing gallery photo or video item.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "mediaUrl": { "type": "string", "minLength": 5, "maxLength": 1024 },
+        "thumbnailUrl": { "type": "string", "maxLength": 1024 },
+        "artistName": { "type": "string", "maxLength": 100 },
+        "medium": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 600 },
+        "year": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "displayOrder": { "type": "number" },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "mediaType", "mediaUrl", "year", "displayOrder", "isSample", "createdAt", "updatedAt"]
+    },
+    "AchievementPhoto": {
+      "title": "AchievementPhoto",
+      "description": "Dedicated school achievement photo record.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "photoUrl": { "type": "string", "minLength": 5, "maxLength": 1024 },
+        "description": { "type": "string", "maxLength": 600 },
+        "year": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "displayOrder": { "type": "number" },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "photoUrl", "year", "displayOrder", "isSample", "createdAt", "updatedAt"]
+    },
     "StudentMemory": {
       "title": "StudentMemory",
       "description": "Graduating student batch profile with consent confirmation and motivational message.",
@@ -173,7 +209,7 @@
         "year": { "type": "string", "minLength": 4, "maxLength": 20 },
         "title": { "type": "string", "minLength": 2, "maxLength": 140 },
         "category": { "type": "string", "enum": ["Establishment", "Academic", "Infrastructure", "Cultural", "Milestone"] },
-        "description": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 1200 },
         "sortYear": { "type": "number" },
         "isSample": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -233,6 +269,14 @@
     "/videos/{videoId}": {
       "schema": { "$ref": "#/entities/CollegeVideo" },
       "description": "School event videos and highlights."
+    },
+    "/drawings/{drawingId}": {
+      "schema": { "$ref": "#/entities/DrawingItem" },
+      "description": "Student drawing gallery photos and videos."
+    },
+    "/achievements/{achievementId}": {
+      "schema": { "$ref": "#/entities/AchievementPhoto" },
+      "description": "Dedicated school achievement photos."
     },
     "/students/{studentId}": {
       "schema": { "$ref": "#/entities/StudentMemory" },

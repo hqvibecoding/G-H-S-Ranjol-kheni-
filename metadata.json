@@ -1,6 +1,6 @@
 {
-  "name": "St. Austin's College Legacy Portal (Sample Preview)",
-  "description": "A white glassmorphism digital college identity and legacy portal showcasing faculty, academic results, events, sports achievements, and graduating batch memories.",
+  "name": "G H S High School — Ranjol Kheni, Tq & Dist. Bidar",
+  "description": "Official digital portal of G H S High School, Ranjol Kheni, Tq & Dist. Bidar showcasing faculty, events, sports honors, results, videos, and school history.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

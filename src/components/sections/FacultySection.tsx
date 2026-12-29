@@ -17,6 +17,7 @@ import {
   type StaffRoleOption,
   getFacultyAlignment,
   getPaginatedFaculty,
+  getStaffRoleBadgeLabel,
   isSpecialStaffRole,
   normalizeStaffRole,
   sortFacultyByRoleOrder,
@@ -50,13 +51,13 @@ function FacultyRow({
   onSelect,
 }: FacultyRowProps) {
   const rowRef = useRef<HTMLElement | null>(null);
-  const isInView = useInView(rowRef, { once: false, amount: 0.12 });
+  const isInView = useInView(rowRef, { once: true, amount: 0.12 });
 
   const alignment = getFacultyAlignment(index);
   const isRight = alignment === 'right';
   const offset = isDesktop ? desktopCenterOffset : mobileCenterOffset;
   const startOffsetX = isRight ? -offset : offset;
-  const textRevealDelay = isDesktop ? 0.34 : 0.24;
+  const textRevealDelay = isDesktop ? 0.18 : 0.12;
 
   return (
     <article
@@ -93,7 +94,7 @@ function FacultyRow({
                   : { opacity: 0, x: startOffsetX }
             }
             transition={{
-              duration: isInView ? (isDesktop ? 0.92 : 0.78) : 0.32,
+              duration: isInView ? (isDesktop ? 0.62 : 0.48) : 0.2,
               ease: [0.16, 1, 0.3, 1],
             }}
             className="relative flex flex-col items-center group"
@@ -102,8 +103,9 @@ function FacultyRow({
               <LazyImage
                 src={member.photoUrl}
                 alt={member.fullName}
-                eager={index < 2}
-                imgWidth={420}
+                eager={index < 4}
+                imgWidth={360}
+                sizes="(max-width: 640px) 104px, (max-width: 768px) 160px, 210px"
                 fallbackType="faculty"
                 fallbackName={member.fullName}
                 portraitTheme={member.portraitTheme}
@@ -111,10 +113,10 @@ function FacultyRow({
                 className="w-full h-full object-cover object-top"
               />
 
-              {/* Repeating Floating Pop-Up Badge on HR, Clerk & Peon Photos */}
+              {/* Repeating Floating Pop-Up Badge on HR, Clerk, Peon & Cooking Staff Photos */}
               {isSpecialStaffRole(member.teachingLevel) && (
                 <motion.span
-                  data-testid={`staff-role-badge-${member.teachingLevel.toLowerCase()}`}
+                  data-testid={`staff-role-badge-${member.teachingLevel.toLowerCase().replace(/\s+/g, '-')}`}
                   initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.85, y: 6 }}
                   animate={
                     prefersReducedMotion
@@ -138,15 +140,17 @@ function FacultyRow({
                           },
                         }
                   }
-                  className={`pointer-events-none absolute -bottom-1.5 sm:-bottom-2 left-1/2 -translate-x-1/2 z-20 px-2.5 sm:px-3.5 py-0.5 sm:py-1 rounded-full border text-[10px] sm:text-xs font-bold uppercase tracking-[0.12em] shadow-[0_10px_22px_-6px_rgba(15,23,42,0.3)] backdrop-blur-md whitespace-nowrap ${
+                  className={`pointer-events-none absolute -bottom-1.5 sm:-bottom-2 left-1/2 -translate-x-1/2 z-20 px-2.5 sm:px-3.5 py-0.5 sm:py-1 rounded-full border text-[10px] sm:text-xs font-bold uppercase tracking-[0.12em] shadow-[0_8px_18px_-6px_rgba(15,23,42,0.3)] whitespace-nowrap ${
                     member.teachingLevel === 'HR'
-                      ? 'bg-blue-700/92 border-blue-200/80 text-white'
+                      ? 'bg-blue-700 border-blue-200/90 text-white'
                       : member.teachingLevel === 'Clerk'
-                      ? 'bg-indigo-700/92 border-indigo-200/80 text-white'
-                      : 'bg-emerald-700/92 border-emerald-200/80 text-white'
+                      ? 'bg-indigo-700 border-indigo-200/90 text-white'
+                      : member.teachingLevel === 'Cooking Staff'
+                      ? 'bg-amber-600 border-amber-200/90 text-white'
+                      : 'bg-emerald-700 border-emerald-200/90 text-white'
                   }`}
                 >
-                  {member.teachingLevel}
+                  {getStaffRoleBadgeLabel(member.teachingLevel)}
                 </motion.span>
               )}
             </div>
@@ -190,11 +194,15 @@ function FacultyRow({
             <span className="hidden sm:inline truncate">{member.department}</span>
             <span aria-hidden="true" className="shrink-0">·</span>
             <span className="font-mono-tabular whitespace-nowrap shrink-0">
-              {member.experienceYears} yrs
+              {member.experienceYears === 0
+                ? 'Fresher'
+                : member.experienceYears === 1
+                ? '1 yr'
+                : `${member.experienceYears} yrs`}
             </span>
           </div>
 
-          <p className="text-xs sm:text-base md:text-lg text-slate-700 leading-relaxed max-w-2xl line-clamp-3 sm:line-clamp-none">
+          <p className="text-xs sm:text-base md:text-lg text-slate-700 leading-relaxed max-w-2xl line-clamp-3 sm:line-clamp-5 break-words whitespace-pre-line">
             {member.shortIntro}
           </p>
 
@@ -305,18 +313,18 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
         >
           <div className="max-w-2xl space-y-2.5 sm:space-y-3">
             <p className="text-[11px] sm:text-xs font-medium uppercase tracking-widest text-blue-800">
-              HR, Educators, Clerk &amp; Support Staff
+              HR, Educators, Office, Support &amp; Cooking Staff
             </p>
             <h2 className="font-display section-headline-single font-semibold text-slate-950">
               Faculty &amp; Staff
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              Meet the dedicated HR leadership, High School educators, office clerk, and campus support staff guiding G H S High School every day.
+              Meet the dedicated HR leadership, High School educators, office clerk, campus support, and cooking staff guiding GOVT High School every day.
             </p>
           </div>
 
           <div
-            className="flex flex-nowrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 border border-slate-200/80 max-w-full w-fit overflow-x-auto hide-scrollbar"
+            className="flex flex-nowrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 border border-slate-200/80 max-w-full w-fit overflow-x-auto hide-scrollbar scroll-smooth snap-x snap-proximity touch-pan-x"
             role="tablist"
             aria-label="Filter staff by role"
             data-testid="staff-role-filter"
@@ -329,8 +337,15 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
                   type="button"
                   role="tab"
                   aria-selected={isSelected}
-                  onClick={() => handleLevelChange(level)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  onClick={(e) => {
+                    handleLevelChange(level);
+                    e.currentTarget.scrollIntoView({
+                      behavior: 'smooth',
+                      inline: 'center',
+                      block: 'nearest',
+                    });
+                  }}
+                  className={`px-3.5 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 snap-start cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     isSelected
                       ? 'bg-white text-slate-950 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
@@ -438,7 +453,7 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
                 <p className="text-sm font-medium text-slate-700">
                   {activeFaculty.subject}
                 </p>
-                <p className="text-sm text-slate-600 leading-relaxed pt-1">
+                <p className="text-sm text-slate-600 leading-relaxed pt-1 whitespace-pre-line break-words">
                   {activeFaculty.shortIntro}
                 </p>
               </div>
@@ -461,7 +476,11 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
                   Teaching Experience
                 </div>
                 <p className="text-sm font-medium text-slate-900 font-mono-tabular">
-                  {activeFaculty.experienceYears} Years of Academic Service
+                  {activeFaculty.experienceYears === 0
+                    ? 'Less than 1 Year of Academic Service'
+                    : activeFaculty.experienceYears === 1
+                    ? '1 Year of Academic Service'
+                    : `${activeFaculty.experienceYears} Years of Academic Service`}
                 </p>
               </div>
             </div>

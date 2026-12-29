@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FACULTY_PAGE_SIZE,
+  buildOfficialSchoolHistory,
+  buildWhatsAppUrl,
   filterEventsByCategory,
   filterStudentsByBatch,
   getBatchYears,
@@ -10,12 +12,14 @@ import {
   getNextLightboxIndex,
   getPaginatedFaculty,
   getPrevLightboxIndex,
+  inferSortYear,
   slugifyId,
   sortSportsByLeaderboard,
   sortTimelineChronological,
   validateAcademicInput,
   validateFacultyInput,
   validateStudentInput,
+  validateTimelineInput,
 } from './portalLogic';
 import type {
   AcademicResult,
@@ -201,6 +205,30 @@ test('payload validators reject out-of-bounds values and missing student consent
       experienceYears: 14,
     }),
     null
+  );
+  assert.equal(
+    validateFacultyInput({
+      fullName: 'Dr. Kavita Rao',
+      subject: 'Mathematics',
+      department: 'Mathematics',
+      teachingLevel: 'High School',
+      shortIntro: 'Experienced educator inspiring students across Karnataka. '.repeat(45),
+      qualifications: 'Ph.D. Mathematics',
+      experienceYears: 14,
+    }),
+    null
+  );
+  assert.ok(
+    validateFacultyInput({
+      fullName: 'Dr. Kavita Rao',
+      subject: 'Mathematics',
+      department: 'Mathematics',
+      teachingLevel: 'High School',
+      shortIntro: 'Dedicated educator.',
+      qualifications: 'Ph.D.',
+      experienceYears: 14,
+      displayOrder: 1500,
+    })
   );
   assert.ok(
     validateAcademicInput({
@@ -446,13 +474,41 @@ test('getFeaturedResultBanner returns current banner, else latest year, or null'
   );
 });
 
-test('staff role helpers support HR, High School, Clerk, and Peon in strict order', async () => {
-  const { STAFF_ROLES, normalizeStaffRole, isSpecialStaffRole, sortFacultyByRoleOrder } =
-    await import('./portalLogic');
-  assert.deepEqual([...STAFF_ROLES], ['HR', 'High School', 'Clerk', 'Peon']);
+test('getResultDescriptionPreview splits multi-line descriptions cleanly', async () => {
+  const { getResultDescriptionPreview } = await import('./portalLogic');
+  assert.deepEqual(getResultDescriptionPreview(''), {
+    firstLine: '',
+    hasExtraLines: false,
+    fullText: '',
+  });
+  assert.deepEqual(getResultDescriptionPreview('Single line highlight.'), {
+    firstLine: 'Single line highlight.',
+    hasExtraLines: false,
+    fullText: 'Single line highlight.',
+  });
+  assert.deepEqual(
+    getResultDescriptionPreview('\n  First line!\n\nSecond line.\nThird line.  \n'),
+    {
+      firstLine: 'First line!',
+      hasExtraLines: true,
+      fullText: 'First line!\n\nSecond line.\nThird line.',
+    }
+  );
+});
+
+test('staff role helpers support HR, High School, Clerk, Peon, and Cooking Staff in strict order', async () => {
+  const {
+    STAFF_ROLES,
+    normalizeStaffRole,
+    isSpecialStaffRole,
+    getStaffRoleBadgeLabel,
+    sortFacultyByRoleOrder,
+  } = await import('./portalLogic');
+  assert.deepEqual([...STAFF_ROLES], ['HR', 'High School', 'Clerk', 'Peon', 'Cooking Staff']);
   assert.equal(normalizeStaffRole('HR'), 'HR');
   assert.equal(normalizeStaffRole('Clerk'), 'Clerk');
   assert.equal(normalizeStaffRole('Peon'), 'Peon');
+  assert.equal(normalizeStaffRole('Cooking Staff'), 'Cooking Staff');
   assert.equal(normalizeStaffRole('High School'), 'High School');
   assert.equal(normalizeStaffRole('Primary'), 'High School');
   assert.equal(normalizeStaffRole('Middle School'), 'High School');
@@ -461,7 +517,12 @@ test('staff role helpers support HR, High School, Clerk, and Peon in strict orde
   assert.equal(isSpecialStaffRole('HR'), true);
   assert.equal(isSpecialStaffRole('Clerk'), true);
   assert.equal(isSpecialStaffRole('Peon'), true);
+  assert.equal(isSpecialStaffRole('Cooking Staff'), true);
   assert.equal(isSpecialStaffRole('High School'), false);
+  assert.equal(getStaffRoleBadgeLabel('HR'), 'HR');
+  assert.equal(getStaffRoleBadgeLabel('Clerk'), 'Clerk');
+  assert.equal(getStaffRoleBadgeLabel('Peon'), 'Peon');
+  assert.equal(getStaffRoleBadgeLabel('Cooking Staff'), 'Cooking');
 
   const makeMember = (id: string, fullName: string, teachingLevel: any, displayOrder: number) => ({
     id,
@@ -478,16 +539,37 @@ test('staff role helpers support HR, High School, Clerk, and Peon in strict orde
   });
 
   const sorted = sortFacultyByRoleOrder([
-    makeMember('p1', 'Ramesh Peon', 'Peon', 1),
-    makeMember('c1', 'Suresh Clerk', 'Clerk', 1),
+    makeMember('ck1', 'Lakshmi Cook', 'Cooking Staff', 5),
+    makeMember('p1', 'Ramesh Peon', 'Peon', 4),
+    makeMember('c1', 'Suresh Clerk', 'Clerk', 3),
     makeMember('t2', 'B Teacher', 'High School', 2),
-    makeMember('t1', 'A Teacher', 'Science', 1),
-    makeMember('h1', 'Chief HR', 'HR', 99),
+    makeMember('t1', 'A Teacher', 'Science', 2),
+    makeMember('h1', 'Chief HR', 'HR', 1),
   ]);
   assert.deepEqual(
     sorted.map((m) => m.id),
-    ['h1', 't1', 't2', 'c1', 'p1']
+    ['h1', 't1', 't2', 'c1', 'p1', 'ck1']
   );
+
+  // Unified displayOrder places Clerk/Peon exactly where ranked; ties break by role hierarchy
+  const paged = getPaginatedFaculty(
+    [
+      makeMember('p1', 'Ramesh Peon', 'Peon', 2),
+      makeMember('c1', 'Suresh Clerk', 'Clerk', 1),
+      makeMember('t2', 'B Teacher', 'High School', 4),
+      makeMember('t1', 'A Teacher', 'Science', 3),
+      makeMember('h1', 'Chief HR', 'HR', 1),
+      makeMember('t3', 'C Teacher', 'High School', 5),
+      makeMember('t4', 'D Teacher', 'High School', 6),
+    ],
+    4
+  );
+  assert.deepEqual(
+    paged.visible.map((m) => m.id),
+    ['h1', 'c1', 'p1', 't1']
+  );
+  assert.equal(paged.hasMore, true);
+  assert.equal(paged.remainingCount, 3);
 });
 
 test('optimizeCloudinaryUrl injects f_auto,q_auto and width safely without mutating other URLs', async () => {
@@ -510,6 +592,24 @@ test('optimizeCloudinaryUrl injects f_auto,q_auto and width safely without mutat
   assert.equal(optimizeCloudinaryUrl('/src/assets/images/hero.jpg', { width: 420 }), '/src/assets/images/hero.jpg');
 });
 
+test('buildCloudinarySrcSet produces responsive width descriptors and skips non-Cloudinary URLs', async () => {
+  const { buildCloudinarySrcSet } = await import('./portalLogic');
+  const srcSet = buildCloudinarySrcSet(
+    'https://res.cloudinary.com/demo/image/upload/v123/school/hero.jpg',
+    [360, 640, 960],
+    { crop: 'limit' }
+  );
+  assert.equal(
+    srcSet,
+    'https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,w_360,c_limit/v123/school/hero.jpg 360w, https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,w_640,c_limit/v123/school/hero.jpg 640w, https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,w_960,c_limit/v123/school/hero.jpg 960w'
+  );
+  assert.equal(buildCloudinarySrcSet('/src/assets/images/hero.jpg', [360, 640]), undefined);
+  assert.equal(
+    buildCloudinarySrcSet('https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,w_800/v123/school/hero.jpg', [360, 640]),
+    undefined
+  );
+});
+
 test('hidden admin route detection only opens for explicit #admin or ?admin parameter', async () => {
   const { isAdminRouteRequested } = await import('./portalLogic');
   assert.equal(isAdminRouteRequested('#admin', ''), true);
@@ -520,18 +620,28 @@ test('hidden admin route detection only opens for explicit #admin or ?admin para
   assert.equal(isAdminRouteRequested('', ''), false);
 });
 
-test('HD media download helpers clean Cloudinary resize params and sanitize filenames', async () => {
-  const { getHdMediaUrl, sanitizeDownloadFilename } = await import('./downloadMedia');
+test('HD media download helpers clean Cloudinary resize params, build fl_attachment URLs, and sanitize filenames', async () => {
+  const { buildCloudinaryAttachmentUrl, getHdMediaUrl, sanitizeDownloadFilename } = await import(
+    './downloadMedia'
+  );
   const resized = 'https://res.cloudinary.com/demo/image/upload/w_400,h_300,c_fill/v1700000000/sample.jpg';
   assert.equal(
     getHdMediaUrl(resized),
     'https://res.cloudinary.com/demo/image/upload/v1700000000/sample.jpg'
+  );
+  assert.equal(
+    buildCloudinaryAttachmentUrl(resized, 'Annual Day Photo.jpg'),
+    'https://res.cloudinary.com/demo/image/upload/fl_attachment:annual_day_photo/v1700000000/sample.jpg'
   );
   const multiSegmentVideo =
     'https://res.cloudinary.com/demo/video/upload/f_auto,q_auto/w_720,c_limit/v1700000000/ghs_school/videos/annual.mp4';
   assert.equal(
     getHdMediaUrl(multiSegmentVideo),
     'https://res.cloudinary.com/demo/video/upload/v1700000000/ghs_school/videos/annual.mp4'
+  );
+  assert.equal(
+    buildCloudinaryAttachmentUrl(multiSegmentVideo, 'Annual Day 2026!.mp4'),
+    'https://res.cloudinary.com/demo/video/upload/fl_attachment:annual_day_2026/v1700000000/ghs_school/videos/annual.mp4'
   );
   const unversioned =
     'https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,w_900/ghs_school/images/banner.webp';
@@ -541,6 +651,7 @@ test('HD media download helpers clean Cloudinary resize params and sanitize file
   );
   const direct = 'https://firebasestorage.googleapis.com/v0/b/app/o/photo.jpg?alt=media';
   assert.equal(getHdMediaUrl(direct), direct);
+  assert.equal(buildCloudinaryAttachmentUrl(direct, 'photo.jpg'), direct);
   assert.equal(sanitizeDownloadFilename('Annual Day: 2026/Photo!', 'jpg'), 'annual_day_2026_photo.jpg');
   assert.equal(sanitizeDownloadFilename('   ', 'mp4'), 'ghs_media.mp4');
 });
@@ -571,6 +682,34 @@ test('error formatters translate Firestore JSON and Storage codes without leakin
     authInfo: { email: 'visitor@gmail.com', emailVerified: true },
   });
   assert.match(formatPortalErrorMessage(wrongEmailJson, 'admin@school.edu'), /visitor@gmail\.com/);
+
+  const adminCreateRuleReject = JSON.stringify({
+    error: 'Missing or insufficient permissions.',
+    operationType: 'create',
+    path: 'faculty/fac_test_1',
+    authInfo: { email: 'admin@school.edu', emailVerified: true },
+  });
+  assert.match(
+    formatPortalErrorMessage(adminCreateRuleReject, 'admin@school.edu'),
+    /firestore\.rules|field limits/i
+  );
+
+  assert.match(
+    formatPortalErrorMessage(
+      'Firebase: Error (auth/unauthorized-domain).',
+      undefined,
+      'ais-dev-example.asia-east1.run.app'
+    ),
+    /ais-dev-example\.asia-east1\.run\.app/
+  );
+  assert.match(
+    formatPortalErrorMessage(
+      'Firebase: Error (auth/unauthorized-domain).',
+      undefined,
+      'ais-dev-example.asia-east1.run.app'
+    ),
+    /Authorized domains/i
+  );
 
   assert.match(
     formatStorageErrorMessage({ code: 'storage/unauthorized', message: '403' }),
@@ -611,4 +750,358 @@ test('normalizeImageUrl converts Google Drive share links to direct HTTPS image 
   );
   assert.equal(normalizeImageUrl('   '), '');
 });
+
+test('faculty position assignment and drag/step reordering work across all staff roles together', async () => {
+  const {
+    computeFacultyOrderUpdates,
+    reorderFacultyWithinRole,
+    moveFacultyStepWithinRole,
+    formatOrdinalPosition,
+  } = await import('./portalLogic');
+
+  assert.equal(formatOrdinalPosition(1), '#1 (1st)');
+  assert.equal(formatOrdinalPosition(2), '#2 (2nd)');
+  assert.equal(formatOrdinalPosition(3), '#3 (3rd)');
+  assert.equal(formatOrdinalPosition(4), '#4 (4th)');
+  assert.equal(formatOrdinalPosition(11), '#11 (11th)');
+
+  const sample: FacultyMember[] = [
+    { ...mockFaculty(1)[0], id: 'hr_1', fullName: 'Head Master', teachingLevel: 'HR', displayOrder: 1 },
+    { ...mockFaculty(1)[0], id: 't_1', fullName: 'Teacher One', teachingLevel: 'High School', displayOrder: 2 },
+    { ...mockFaculty(1)[0], id: 'c_1', fullName: 'Clerk One', teachingLevel: 'Clerk', displayOrder: 3 },
+    { ...mockFaculty(1)[0], id: 'p_1', fullName: 'Peon One', teachingLevel: 'Peon', displayOrder: 4 },
+  ];
+
+  // Inserting a new teacher at #2 shifts t_1, c_1, and p_1 down cleanly in the single ranking
+  const insert = computeFacultyOrderUpdates(
+    sample,
+    { id: 't_new', teachingLevel: 'High School' },
+    2
+  );
+  assert.equal(insert.targetDisplayOrder, 2);
+  assert.deepEqual(insert.peerUpdates, [
+    { id: 't_1', displayOrder: 3 },
+    { id: 'c_1', displayOrder: 4 },
+    { id: 'p_1', displayOrder: 5 },
+  ]);
+
+  // Dragging Clerk above Teacher (and HR) works seamlessly in the unified ranking
+  const dragged = reorderFacultyWithinRole(sample, 'c_1', 'hr_1');
+  assert.deepEqual(dragged, [
+    { id: 'c_1', displayOrder: 1 },
+    { id: 'hr_1', displayOrder: 2 },
+    { id: 't_1', displayOrder: 3 },
+  ]);
+
+  // Step move up moves Peon above Clerk
+  assert.deepEqual(moveFacultyStepWithinRole(sample, 'p_1', 'up'), [
+    { id: 'p_1', displayOrder: 3 },
+    { id: 'c_1', displayOrder: 4 },
+  ]);
+  // Cannot move #1 above #1
+  assert.deepEqual(moveFacultyStepWithinRole(sample, 'hr_1', 'up'), []);
+
+  // Inserting Cooking Staff passes validation cleanly
+  assert.equal(
+    validateFacultyInput({
+      fullName: 'Lakshmi Devi',
+      subject: 'Mid-Day Meal Cook',
+      department: 'Mid-Day Meal Kitchen',
+      teachingLevel: 'Cooking Staff',
+      shortIntro: 'Prepares nutritious mid-day meals for students every day.',
+      qualifications: 'Cooking Staff',
+      experienceYears: 8,
+    }),
+    null
+  );
+});
+
+test('isUrlReferencedInPortal detects URLs saved in any section before discarding unsaved uploads', async () => {
+  const { isUrlReferencedInPortal } = await import('./portalLogic');
+  const data = {
+    collegeInfo: {
+      heroImageUrl: 'https://res.cloudinary.com/demo/image/upload/ghs_school/images/hero.webp',
+      heroImages: ['https://res.cloudinary.com/demo/image/upload/ghs_school/images/hero2.webp'],
+    },
+    faculty: [
+      {
+        photoUrl: 'https://res.cloudinary.com/demo/image/upload/ghs_school/images/fac.webp',
+        achievementPhotos: ['https://res.cloudinary.com/demo/image/upload/ghs_school/images/cert.webp'],
+      },
+    ],
+    academicResults: [
+      { bannerImageUrl: 'https://res.cloudinary.com/demo/image/upload/ghs_school/images/res.webp' },
+    ],
+    events: [
+      {
+        coverImageUrl: 'https://res.cloudinary.com/demo/image/upload/ghs_school/images/evt.webp',
+        galleryImages: ['https://res.cloudinary.com/demo/image/upload/ghs_school/images/evt2.webp'],
+      },
+    ],
+    sports: [
+      { playerPhotoUrl: 'https://res.cloudinary.com/demo/image/upload/ghs_school/images/spt.webp' },
+    ],
+    videos: [
+      { videoUrl: 'https://res.cloudinary.com/demo/video/upload/ghs_school/videos/vid.mp4' },
+    ],
+    students: [
+      { photoUrl: 'https://res.cloudinary.com/demo/image/upload/ghs_school/images/stu.webp' },
+    ],
+  };
+
+  assert.equal(isUrlReferencedInPortal('https://res.cloudinary.com/demo/image/upload/ghs_school/images/hero2.webp', data), true);
+  assert.equal(isUrlReferencedInPortal('https://res.cloudinary.com/demo/image/upload/ghs_school/images/cert.webp', data), true);
+  assert.equal(isUrlReferencedInPortal('https://res.cloudinary.com/demo/video/upload/ghs_school/videos/vid.mp4', data), true);
+  assert.equal(isUrlReferencedInPortal('https://res.cloudinary.com/demo/image/upload/ghs_school/images/unsaved.webp', data), false);
+  assert.equal(isUrlReferencedInPortal('   ', data), false);
+});
+
+test('teacher subject presets contain the 6 required school subjects and show strictly for teacher roles', async () => {
+  const { TEACHER_SUBJECTS, isTeacherRole, isPresetTeacherSubject } = await import('./portalLogic');
+  assert.deepEqual(
+    [...TEACHER_SUBJECTS],
+    ['Kannada', 'English', 'Hindi', 'Mathematics', 'Science', 'Social Science']
+  );
+  assert.equal(isTeacherRole('High School'), true);
+  assert.equal(isTeacherRole('Science'), true);
+  assert.equal(isTeacherRole(undefined), true);
+  assert.equal(isTeacherRole('HR'), false);
+  assert.equal(isTeacherRole('Clerk'), false);
+  assert.equal(isTeacherRole('Peon'), false);
+  assert.equal(isTeacherRole('Cooking Staff'), false);
+  assert.equal(isPresetTeacherSubject('Kannada'), true);
+  assert.equal(isPresetTeacherSubject('social science'), true);
+  assert.equal(isPresetTeacherSubject('Mid-Day Meal Cook'), false);
+  assert.equal(isPresetTeacherSubject(''), false);
+});
+
+test('deriveCloudinaryVideoThumbnail and resolveVideoThumbnailUrl extract video frame automatically', async () => {
+  const { deriveCloudinaryVideoThumbnail, resolveVideoThumbnailUrl } = await import('./portalLogic');
+
+  const sampleMp4 = 'https://res.cloudinary.com/dbh6bcpa9/video/upload/v1798489349/ghs_school/videos/annual_day.mp4';
+  const expectedThumb = 'https://res.cloudinary.com/dbh6bcpa9/video/upload/f_jpg,q_auto,w_960,c_limit/v1798489349/ghs_school/videos/annual_day.jpg';
+
+  assert.equal(deriveCloudinaryVideoThumbnail(sampleMp4), expectedThumb);
+
+  const transformedWebm = 'https://res.cloudinary.com/dbh6bcpa9/video/upload/f_auto,q_auto/ghs_school/videos/sports.webm';
+  assert.equal(
+    deriveCloudinaryVideoThumbnail(transformedWebm),
+    'https://res.cloudinary.com/dbh6bcpa9/video/upload/f_jpg,q_auto,w_960,c_limit/ghs_school/videos/sports.jpg'
+  );
+
+  // Even if an old thumbnailUrl was saved on a Cloudinary video, direct Cloudinary frame takes priority cleanly
+  assert.equal(
+    resolveVideoThumbnailUrl({ videoUrl: sampleMp4, thumbnailUrl: '' }),
+    expectedThumb
+  );
+  // Direct non-Cloudinary MP4 returns undefined so UI can render <video #t=0.5> live frame
+  assert.equal(
+    resolveVideoThumbnailUrl({ videoUrl: 'https://cdn.example.com/clip.mp4', thumbnailUrl: '' }),
+    undefined
+  );
+  // Unsafe schemes are rejected
+  assert.equal(deriveCloudinaryVideoThumbnail('javascript:alert(1)'), undefined);
+});
+
+test('filterReplacedCloudinaryUrls and isUrlReferencedInPortal deduplicate derived video thumbnails sharing the same publicId', async () => {
+  const { filterReplacedCloudinaryUrls, getManagedCloudinaryAssetKey, isUrlReferencedInPortal } =
+    await import('./portalLogic');
+
+  const vidUrl = 'https://res.cloudinary.com/dbh6bcpa9/video/upload/v1798489349/ghs_school/videos/annual_day.mp4';
+  const thumbUrl = 'https://res.cloudinary.com/dbh6bcpa9/video/upload/f_jpg,q_auto,w_960,c_limit/v1798489349/ghs_school/videos/annual_day.jpg';
+  const oldSeparateImageThumb = 'https://res.cloudinary.com/dbh6bcpa9/image/upload/v1798489000/ghs_school/images/old_poster.webp';
+
+  assert.equal(getManagedCloudinaryAssetKey(vidUrl), 'video:ghs_school/videos/annual_day');
+  assert.equal(getManagedCloudinaryAssetKey(thumbUrl), 'video:ghs_school/videos/annual_day');
+  assert.equal(getManagedCloudinaryAssetKey(oldSeparateImageThumb), 'image:ghs_school/images/old_poster');
+
+  // If the video URL stays, removing or changing the derived thumb URL MUST NOT mark the video asset for deletion
+  assert.deepEqual(filterReplacedCloudinaryUrls([vidUrl, thumbUrl], [vidUrl]), []);
+
+  // Replacing with a new separate image poster DOES mark the old separate poster for cleanup
+  assert.deepEqual(
+    filterReplacedCloudinaryUrls([vidUrl, oldSeparateImageThumb], [vidUrl, thumbUrl]),
+    [oldSeparateImageThumb]
+  );
+
+  // Deleting the whole video deduplicates vidUrl + thumbUrl to a single deletion call
+  assert.deepEqual(filterReplacedCloudinaryUrls([vidUrl, thumbUrl], []), [vidUrl]);
+
+  // Derived thumbnail is recognized as referenced when parent video URL is saved
+  assert.equal(isUrlReferencedInPortal(thumbUrl, { videos: [{ videoUrl: vidUrl }] }), true);
+});
+
+test('multi-year result banners sort current first then newest year descending and wrap slide indices', async () => {
+  const {
+    getOrderedResultBanners,
+    getNextResultBannerIndex,
+    getPrevResultBannerIndex,
+  } = await import('./portalLogic');
+
+  const mk = (id: string, academicYear: string, isCurrent: boolean): AcademicResult => ({
+    id,
+    academicYear,
+    overallPassPercentage: 98,
+    sciencePassPercentage: 98,
+    commercePassPercentage: 98,
+    artsPassPercentage: 98,
+    distinctionCount: 100,
+    topScoreSummary: `${academicYear} Results`,
+    achievementsNote: 'Notes',
+    isCurrent,
+    isSample: false,
+  });
+
+  const ordered = getOrderedResultBanners([
+    mk('r1', '2021-2022', false),
+    mk('r2', '2024-2025', false),
+    mk('r3', '2023-2024', true),
+    mk('r4', '2022-2023', false),
+  ]);
+
+  assert.deepEqual(
+    ordered.map((r) => r.academicYear),
+    ['2023-2024', '2024-2025', '2022-2023', '2021-2022']
+  );
+
+  assert.equal(getNextResultBannerIndex(3, 4), 0);
+  assert.equal(getPrevResultBannerIndex(0, 4), 3);
+  assert.equal(getNextResultBannerIndex(0, 1), 0);
+});
+
+test('drawings filter, sort, validate, and achievements helpers behave reliably', async () => {
+  const {
+    filterDrawingsByType,
+    validateDrawingInput,
+    sortAchievements,
+    validateAchievementInput,
+    isUrlReferencedInPortal,
+    countSampleRecords,
+  } = await import('./portalLogic');
+
+  const drawings = [
+    {
+      id: 'd2',
+      title: 'Sketch 2',
+      mediaType: 'video' as const,
+      mediaUrl: 'https://res.cloudinary.com/demo/video/upload/ghs_school/videos/draw.mp4',
+      year: '2026',
+      displayOrder: 2,
+      isSample: true,
+    },
+    {
+      id: 'd1',
+      title: 'Sketch 1',
+      mediaType: 'image' as const,
+      mediaUrl: 'https://res.cloudinary.com/demo/image/upload/ghs_school/images/draw.jpg',
+      year: '2025',
+      displayOrder: 1,
+      isSample: false,
+    },
+  ];
+
+  assert.deepEqual(filterDrawingsByType(drawings, 'all').map((d) => d.id), ['d1', 'd2']);
+  assert.deepEqual(filterDrawingsByType(drawings, 'image').map((d) => d.id), ['d1']);
+  assert.deepEqual(filterDrawingsByType(drawings, 'video').map((d) => d.id), ['d2']);
+  assert.equal(validateDrawingInput(drawings[0]), null);
+  assert.ok(validateDrawingInput({ ...drawings[0], mediaUrl: 'javascript:alert(1)' }));
+
+  const achievements = [
+    {
+      id: 'a2',
+      title: 'Award 2',
+      photoUrl: 'https://res.cloudinary.com/demo/image/upload/ghs_school/images/a2.jpg',
+      year: '2025',
+      displayOrder: 2,
+      isSample: true,
+    },
+    {
+      id: 'a1',
+      title: 'Award 1',
+      photoUrl: 'https://res.cloudinary.com/demo/image/upload/ghs_school/images/a1.jpg',
+      year: '2026',
+      displayOrder: 1,
+      isSample: false,
+    },
+  ];
+
+  assert.deepEqual(sortAchievements(achievements).map((a) => a.id), ['a1', 'a2']);
+  assert.equal(validateAchievementInput(achievements[0]), null);
+  assert.ok(validateAchievementInput({ ...achievements[0], photoUrl: '' }));
+
+  assert.equal(
+    isUrlReferencedInPortal(drawings[0].mediaUrl, { drawings }),
+    true
+  );
+  assert.equal(
+    isUrlReferencedInPortal(achievements[0].photoUrl, { achievements }),
+    true
+  );
+  assert.equal(
+    countSampleRecords({
+      faculty: [],
+      academicResults: [],
+      events: [],
+      sports: [],
+      videos: [],
+      drawings,
+      achievements,
+      students: [],
+      timeline: [],
+    }),
+    2
+  );
+});
+
+test('buildOfficialSchoolHistory and inferSortYear produce valid chronological 1965–2026 milestones', () => {
+  assert.equal(inferSortYear('1965'), 1965);
+  assert.equal(inferSortYear('2025–26'), 2025);
+  assert.equal(inferSortYear('60+ Years', 1995), 1995);
+
+  const history = buildOfficialSchoolHistory({
+    establishedYear: 1965,
+    facultyCount: 13,
+  });
+  assert.equal(history.length, 7);
+  assert.equal(history[0].year, '1965');
+  assert.equal(history[0].sortYear, 1965);
+  assert.ok(history.some((m) => m.description.includes('13 educators')));
+  assert.ok(history.some((m) => m.description.includes('100% overall SSLC')));
+  assert.ok(history.some((m) => m.description.includes('DSERT')));
+
+  for (const milestone of history) {
+    assert.equal(
+      validateTimelineInput(milestone),
+      null,
+      `Milestone ${milestone.id} failed validation`
+    );
+    assert.equal(milestone.isSample, false);
+  }
+
+  const sorted = sortTimelineChronological(history);
+  assert.equal(sorted[0].id, 'tl_1965_founding');
+  assert.equal(sorted[sorted.length - 1].id, 'tl_2026_digital_portal');
+  assert.equal(
+    validateTimelineInput({
+      year: '2026',
+      title: 'Long History Milestone',
+      category: 'Milestone',
+      description: 'A'.repeat(900),
+      sortYear: 2026,
+    }),
+    null
+  );
+});
+
+test('buildWhatsAppUrl normalizes configured school phone numbers into valid wa.me links', () => {
+  assert.equal(buildWhatsAppUrl('+91 97413 10692'), 'https://wa.me/919741310692');
+  assert.equal(buildWhatsAppUrl('9741310692'), 'https://wa.me/919741310692');
+  assert.equal(buildWhatsAppUrl('0091-97413-10692'), 'https://wa.me/00919741310692');
+  assert.equal(buildWhatsAppUrl('12345'), null);
+  assert.equal(buildWhatsAppUrl(''), null);
+  assert.equal(buildWhatsAppUrl(undefined), null);
+});
+
+
+
 

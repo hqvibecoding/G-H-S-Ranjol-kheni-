@@ -1,8 +1,10 @@
 import type {
   AcademicResult,
+  AchievementPhoto,
   CollegeEvent,
   CollegeInfo,
   CollegeVideo,
+  DrawingItem,
   EventCategory,
   FacultyMember,
   PortalData,
@@ -24,15 +26,19 @@ export const ASSET_IMAGES = {
   studentBoyOne: '/src/assets/images/student_boy_one_1797613178104.jpg',
   studentGirlOne: '/src/assets/images/student_girl_one_1797613178497.jpg',
   studentBoyTwo: '/src/assets/images/student_boy_two_1797613178534.jpg',
+  drawingPencil: '/src/assets/images/drawing_pencil_sketch_1798539689477.jpg',
+  drawingWatercolor: '/src/assets/images/drawing_watercolor_nature_1798539689107.jpg',
+  achievementScience: '/src/assets/images/achievement_science_award_1798539690621.jpg',
+  achievementTrophies: '/src/assets/images/achievement_academic_trophy_1798539692052.jpg',
 };
 
 export const SAMPLE_COLLEGE_INFO: CollegeInfo = {
   id: 'main',
-  name: 'G H S High School',
-  shortName: 'G H S High School',
+  name: 'GOVT High School',
+  shortName: 'GOVT High School',
   tagline:
     'A living digital archive dedicated to celebrating the students, mentors, achievements, and shared legacy of G H S High School, Ranjol Kheni, Bidar.',
-  establishedYear: 1971,
+  establishedYear: 1965,
   about:
     'G H S High School, Ranjol Kheni, Tq & Dist. Bidar is committed to disciplined scholarship, character building, athletics, and community pride. This digital portal preserves our faculty directory, events, sports honors, results, videos, and school milestones.',
   address: 'Ranjol Kheni, Tq & Dist. Bidar, Karnataka',
@@ -772,63 +778,151 @@ export const SAMPLE_STUDENTS: StudentMemory[] = [
 
 export const SAMPLE_TIMELINE: TimelineMilestone[] = [
   {
-    id: 'tl_1971',
-    year: '1971',
-    title: 'Foundation of the Heritage Campus',
+    id: 'tl_1965_founding',
+    year: '1965',
+    title: 'Foundation of Government High School, Ranjol Kheni',
     category: 'Establishment',
     description:
-      'Established with three foundational classrooms and an inaugural cohort of 94 students committed to accessible academic excellence.',
-    sortYear: 1971,
+      'Established in 1965 in Ranjol Kheni, Taluk & District Bidar, Karnataka, beginning a glorious educational journey dedicated to rural education, discipline, character building, and accessible learning for local families.',
+    sortYear: 1965,
     isSample: true,
   },
   {
-    id: 'tl_1986',
-    year: '1986',
-    title: 'Inauguration of Science & Library Wing',
-    category: 'Infrastructure',
-    description:
-      'Completed the limestone colonnade, central reading library of 18,000 volumes, and dedicated Physics and Chemistry laboratories.',
-    sortYear: 1986,
-    isSample: true,
-  },
-  {
-    id: 'tl_1999',
-    year: '1999',
-    title: 'State Center for Academic Distinction',
-    category: 'Academic',
-    description:
-      'Recorded our first 100% senior cohort pass milestone and established annual merit scholarships across Science, Commerce, and Arts.',
-    sortYear: 1999,
-    isSample: true,
-  },
-  {
-    id: 'tl_2014',
-    year: '2014',
-    title: 'Synthetic Athletic Track & Auditorium',
-    category: 'Infrastructure',
-    description:
-      'Opened the 400m collegiate athletic track and the 750-seat Acoustic Auditorium hosting regional symposia and cultural festivals.',
-    sortYear: 2014,
-    isSample: true,
-  },
-  {
-    id: 'tl_2021',
-    year: '2021',
-    title: 'Golden Jubilee — 50 Years of Stewardship',
-    category: 'Cultural',
-    description:
-      'Celebrated five decades of alumni across academia, public service, medicine, and engineering with a campus time capsule.',
-    sortYear: 2021,
-    isSample: true,
-  },
-  {
-    id: 'tl_2026',
-    year: '2026',
-    title: 'Launch of the Digital College Legacy Portal',
+    id: 'tl_60yrs_rural_legacy',
+    year: '60+ Years',
+    title: 'Six Decades of Rural Education & Generations of Alumni',
     category: 'Milestone',
     description:
-      'Created and gifted by the Graduating Class of 2026 to preserve verified faculty profiles, results, sports honors, and batch memories.',
+      'Over six decades of continuous educational service have strengthened rural education across Ranjol Kheni and surrounding villages—nurturing generations of alumni who carry forward the school’s legacy of knowledge, integrity, and hard work.',
+    sortYear: 1995,
+    isSample: true,
+  },
+  {
+    id: 'tl_2023_sslc_math',
+    year: '2023',
+    title: 'Taluka-Level SSLC Topper & National Mathematics Day',
+    category: 'Academic',
+    description:
+      'Celebrated our Taluka-level SSLC topper receiving a laptop award in recognition of outstanding board results. On 22 December 2023, the school hosted National Mathematics Day featuring quizzes, mathematical model exhibitions, Sudoku, rangoli, mental mathematics, and tributes to Srinivasa Ramanujan.',
+    sortYear: 2023,
+    isSample: true,
+  },
+  {
+    id: 'tl_2024_sslc_96',
+    year: '2023–24',
+    title: '96.29% SSLC Result & Taluk-Level Second Topper',
+    category: 'Academic',
+    description:
+      'Achieved a remarkable 96.29% overall SSLC result reflecting focused teaching and student perseverance. Our 2024 SSLC Taluk-Level Second Topper was honoured with a laptop by the Honourable MLA—a proud moment for students, parents, and teachers.',
+    sortYear: 2024,
+    isSample: true,
+  },
+  {
+    id: 'tl_2025_dsert_exhibition',
+    year: '2024–25',
+    title: 'State-Level Mathematics Exhibition (DSERT) & 80% SSLC Result',
+    category: 'Milestone',
+    description:
+      'Students proudly represented the school at the Rajya Stariya Bala Vaigyanika Pradarshini – 2025, organized by DSERT, Bengaluru, showcasing mathematical innovation, creativity, and problem-solving, while achieving an 80% overall SSLC result for 2024–25.',
+    sortYear: 2025,
+    isSample: true,
+  },
+  {
+    id: 'tl_2026_100_sslc',
+    year: '2025–26',
+    title: 'Historic 100% SSLC Board Result',
+    category: 'Academic',
+    description:
+      'A landmark academic achievement with an outstanding 100% overall SSLC result—led by 1st Rank (98.08%) and 2nd Rank (94.56%)—guided by a dedicated team of educators, leadership, and support staff committed to student success.',
     sortYear: 2026,
+    isSample: true,
+  },
+  {
+    id: 'tl_2026_digital_portal',
+    year: '2026',
+    title: 'Digital Legacy Portal & Active Campus Culture',
+    category: 'Cultural',
+    description:
+      'Launched the official digital school portal preserving our educators, achievements, results, and memories—alongside vibrant weekly Saturday Quiz Competitions, Independence Day, International Yoga Day, and National Mathematics Day celebrations.',
+    sortYear: 2027,
+    isSample: true,
+  },
+];
+
+export const SAMPLE_DRAWINGS: DrawingItem[] = [
+  {
+    id: 'drw_01',
+    title: 'Heritage School Courtyard in Morning Light',
+    mediaType: 'image',
+    mediaUrl: ASSET_IMAGES.drawingPencil,
+    artistName: 'Kiran Patel',
+    medium: 'Charcoal & Graphite · Class 10',
+    description: 'Detailed observational pencil sketch celebrating our arched school doorway and shaded neem courtyard.',
+    year: '2026',
+    displayOrder: 1,
+    isSample: true,
+  },
+  {
+    id: 'drw_02',
+    title: 'Monsoon Morning Hills & Peacock',
+    mediaType: 'image',
+    mediaUrl: ASSET_IMAGES.drawingWatercolor,
+    artistName: 'Kavya Nair',
+    medium: 'Watercolor on Paper · Class 9',
+    description: 'Layered watercolor landscape inspired by the green monsoon hills and morning skies around Bidar.',
+    year: '2026',
+    displayOrder: 2,
+    isSample: true,
+  },
+  {
+    id: 'drw_03',
+    title: 'Campus Heritage Architecture Study',
+    mediaType: 'image',
+    mediaUrl: ASSET_IMAGES.campusHero,
+    artistName: 'Rohan Deshmukh',
+    medium: 'Fine Art Study · Class 8',
+    description: 'Visual reference study captured during the annual school sketching workshop.',
+    year: '2025',
+    displayOrder: 3,
+    isSample: true,
+  },
+];
+
+export const SAMPLE_ACHIEVEMENTS: AchievementPhoto[] = [
+  {
+    id: 'ach_01',
+    title: 'District Merit Certificates & Science Fair Honor',
+    photoUrl: ASSET_IMAGES.achievementScience,
+    description: 'Framed merit certificates, best all-rounder trophy, and robotics science exhibition ribbon awarded to our students.',
+    year: '2026',
+    displayOrder: 1,
+    isSample: true,
+  },
+  {
+    id: 'ach_02',
+    title: 'Annual Academic Excellence Shields',
+    photoUrl: ASSET_IMAGES.achievementTrophies,
+    description: 'Gold and silver scholastic honor plaques presented at the annual recognition ceremony.',
+    year: '2026',
+    displayOrder: 2,
+    isSample: true,
+  },
+  {
+    id: 'ach_03',
+    title: 'Championship Trophy Showcase',
+    photoUrl: ASSET_IMAGES.sportsTrophy,
+    description: 'Inter-school championship honors and medals earned through disciplined team effort.',
+    year: '2025',
+    displayOrder: 3,
+    isSample: true,
+  },
+  {
+    id: 'ach_04',
+    title: 'Annual Honors Convocation Moment',
+    photoUrl: ASSET_IMAGES.eventConvocation,
+    description: 'Celebrating top distinction achievers on stage before parents and faculty.',
+    year: '2025',
+    displayOrder: 4,
     isSample: true,
   },
 ];
@@ -842,8 +936,11 @@ export function getSamplePortalData(): PortalData {
     eventCategories: SAMPLE_EVENT_CATEGORIES,
     sports: SAMPLE_SPORTS,
     videos: SAMPLE_VIDEOS,
+    drawings: SAMPLE_DRAWINGS,
+    achievements: SAMPLE_ACHIEVEMENTS,
     students: SAMPLE_STUDENTS,
     timeline: SAMPLE_TIMELINE,
     isCloudInitialized: false,
   };
 }
+
