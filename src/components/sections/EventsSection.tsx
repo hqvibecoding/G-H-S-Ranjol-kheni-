@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Calendar,
@@ -17,7 +18,7 @@ import {
   getNextLightboxIndex,
   getPrevLightboxIndex,
 } from '../../utils/portalLogic';
-import { GlassModal } from '../ui/GlassModal';
+import { GlassModal, lockBodyScroll } from '../ui/GlassModal';
 import { LazyImage } from '../ui/LazyImage';
 import { EventGallerySkeleton } from '../ui/Skeletons';
 
@@ -110,8 +111,12 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
         );
       }
     };
+    const unlock = lockBodyScroll();
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      unlock();
+    };
   }, [lightboxState]);
 
   const getEventPhotos = (event: CollegeEvent): string[] => {
@@ -382,122 +387,126 @@ export function EventsSection({ events, categories, loading }: EventsSectionProp
         )}
       </GlassModal>
 
-      {/* Full-Screen Single Photo Lightbox */}
-      <AnimatePresence>
-        {lightboxState && (
-          <div
-            className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-8"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`${lightboxState.title} Photo Viewer`}
-          >
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setLightboxState(null)}
-              className="fixed inset-0 bg-slate-950/85 backdrop-blur-md"
-            />
-
-            <motion.div
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
-              transition={{ duration: 0.2 }}
-              className="relative z-10 w-full max-w-5xl flex flex-col gap-4"
-            >
-              <div className="flex items-center justify-between gap-4 text-white">
-                <div className="min-w-0">
-                  <h3 className="font-display text-xl sm:text-2xl font-semibold truncate">
-                    {lightboxState.title}
-                  </h3>
-                  <p className="text-xs text-slate-300 font-mono-tabular">
-                    Image {lightboxState.index + 1} of {lightboxState.images.length}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    data-testid="download-event-hd-btn"
-                    disabled={downloadingLightbox}
-                    onClick={handleDownloadLightbox}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-white/95 hover:bg-white disabled:opacity-60 text-slate-950 text-xs font-semibold shadow-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  >
-                    <Download className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
-                    <span className="hidden sm:inline">Download HD</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLightboxState(null)}
-                    aria-label="Close photo viewer"
-                    className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="relative aspect-[16/10] w-full rounded-2xl overflow-hidden bg-slate-900 border border-white/15 flex items-center justify-center">
-                <LazyImage
-                  src={lightboxState.images[lightboxState.index]}
-                  alt={`${lightboxState.title} view ${lightboxState.index + 1}`}
-                  imgWidth={1600}
-                  fallbackType="event"
-                  fallbackName={lightboxState.title}
-                  wrapperClassName="w-full h-full flex items-center justify-center"
-                  className="w-full h-full object-contain"
+      {/* Full-Screen Single Photo Lightbox (Portaled to body for true viewport centering on mobile) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {lightboxState && (
+              <div
+                className="fixed inset-0 z-[95] w-full h-[100dvh] flex items-center justify-center p-3 sm:p-6 overflow-hidden overscroll-contain"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${lightboxState.title} Photo Viewer`}
+              >
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  onClick={() => setLightboxState(null)}
+                  className="fixed inset-0 bg-slate-950/88 backdrop-blur-md"
                 />
 
-                {lightboxState.images.length > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLightboxState((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                index: getPrevLightboxIndex(
-                                  prev.index,
-                                  prev.images.length
-                                ),
-                              }
-                            : null
-                        )
-                      }
-                      aria-label="Previous photograph"
-                      className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/90 text-slate-900 hover:bg-white flex items-center justify-center shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-                    >
-                      <ChevronLeft className="w-5 h-5" />
-                    </button>
+                <motion.div
+                  initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
+                  transition={{ duration: 0.2 }}
+                  className="relative z-10 my-auto w-full max-w-5xl max-h-[88dvh] flex flex-col gap-3 sm:gap-4"
+                >
+                  <div className="flex items-center justify-between gap-3 text-white shrink-0">
+                    <div className="min-w-0">
+                      <h3 className="font-display text-lg sm:text-2xl font-semibold truncate">
+                        {lightboxState.title}
+                      </h3>
+                      <p className="text-[11px] sm:text-xs text-slate-300 font-mono-tabular">
+                        Image {lightboxState.index + 1} of {lightboxState.images.length}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="download-event-hd-btn"
+                        disabled={downloadingLightbox}
+                        onClick={handleDownloadLightbox}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-full bg-white/95 hover:bg-white disabled:opacity-60 text-slate-950 text-xs font-semibold shadow-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                      >
+                        <Download className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                        <span className="hidden sm:inline">Download HD</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLightboxState(null)}
+                        aria-label="Close photo viewer"
+                        className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLightboxState((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                index: getNextLightboxIndex(
-                                  prev.index,
-                                  prev.images.length
-                                ),
-                              }
-                            : null
-                        )
-                      }
-                      aria-label="Next photograph"
-                      className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/90 text-slate-900 hover:bg-white flex items-center justify-center shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-                    >
-                      <ChevronRight className="w-5 h-5" />
-                    </button>
-                  </>
-                )}
+                  <div className="relative aspect-[4/3] sm:aspect-[16/10] w-full max-h-[70dvh] rounded-2xl overflow-hidden bg-slate-900 border border-white/15 flex items-center justify-center">
+                    <LazyImage
+                      src={lightboxState.images[lightboxState.index]}
+                      alt={`${lightboxState.title} view ${lightboxState.index + 1}`}
+                      imgWidth={1600}
+                      fallbackType="event"
+                      fallbackName={lightboxState.title}
+                      wrapperClassName="w-full h-full flex items-center justify-center"
+                      className="w-full h-full object-contain"
+                    />
+
+                    {lightboxState.images.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxState((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    index: getPrevLightboxIndex(
+                                      prev.index,
+                                      prev.images.length
+                                    ),
+                                  }
+                                : null
+                            )
+                          }
+                          aria-label="Previous photograph"
+                          className="absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/90 text-slate-900 hover:bg-white flex items-center justify-center shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 cursor-pointer"
+                        >
+                          <ChevronLeft className="w-5 h-5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxState((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    index: getNextLightboxIndex(
+                                      prev.index,
+                                      prev.images.length
+                                    ),
+                                  }
+                                : null
+                            )
+                          }
+                          aria-label="Next photograph"
+                          className="absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/90 text-slate-900 hover:bg-white flex items-center justify-center shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 cursor-pointer"
+                        >
+                          <ChevronRight className="w-5 h-5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </motion.div>
               </div>
-            </motion.div>
-          </div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </section>
   );
 }

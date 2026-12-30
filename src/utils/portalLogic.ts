@@ -16,7 +16,7 @@ import type {
 
 export const FACULTY_PAGE_SIZE = 6;
 
-export const STAFF_ROLES = ['HR', 'High School', 'Clerk', 'Peon', 'Cooking Staff'] as const;
+export const STAFF_ROLES = ['HM', 'High School', 'Clerk', 'Peon', 'Cooking Staff'] as const;
 export type StaffRoleOption = (typeof STAFF_ROLES)[number];
 
 export const TEACHER_SUBJECTS = [
@@ -36,6 +36,7 @@ export const TEACHING_LEVELS: TeachingLevel[] = [
   'Science',
   'Commerce',
   'Arts',
+  'HM',
   'HR',
   'Clerk',
   'Peon',
@@ -43,7 +44,7 @@ export const TEACHING_LEVELS: TeachingLevel[] = [
 ];
 
 export function normalizeStaffRole(level: TeachingLevel | undefined): StaffRoleOption {
-  if (level === 'HR') return 'HR';
+  if (level === 'HM' || level === 'HR') return 'HM';
   if (level === 'Clerk') return 'Clerk';
   if (level === 'Peon') return 'Peon';
   if (level === 'Cooking Staff') return 'Cooking Staff';
@@ -62,8 +63,9 @@ export function isPresetTeacherSubject(subject: string | undefined): boolean {
 
 export function isSpecialStaffRole(
   level: TeachingLevel | undefined
-): level is 'HR' | 'Clerk' | 'Peon' | 'Cooking Staff' {
+): level is 'HM' | 'HR' | 'Clerk' | 'Peon' | 'Cooking Staff' {
   return (
+    level === 'HM' ||
     level === 'HR' ||
     level === 'Clerk' ||
     level === 'Peon' ||
@@ -72,16 +74,26 @@ export function isSpecialStaffRole(
 }
 
 export function getStaffRoleBadgeLabel(
-  level: 'HR' | 'Clerk' | 'Peon' | 'Cooking Staff'
+  level: 'HM' | 'HR' | 'Clerk' | 'Peon' | 'Cooking Staff'
 ): string {
+  if (level === 'HR' || level === 'HM') return 'HM';
   if (level === 'Cooking Staff') return 'Cooking';
   return level;
+}
+
+/** Normalizes legacy stored 'Head / HR' or standalone 'HR' labels to 'HM' for display. */
+export function formatStaffDisplayText(text: string | undefined | null): string {
+  if (!text) return '';
+  return text
+    .replace(/\bHead\s*\/\s*HR\b/gi, 'Head Master / HM')
+    .replace(/\bHeadmaster\s*\/\s*HR\b/gi, 'Head Master / HM')
+    .replace(/\bHR\b/g, 'HM');
 }
 
 export function getStaffRoleSortRank(level: TeachingLevel | undefined): number {
   const role = normalizeStaffRole(level);
   switch (role) {
-    case 'HR':
+    case 'HM':
       return 0;
     case 'High School':
       return 1;
@@ -843,7 +855,7 @@ export function validateFacultyInput(input: Partial<FacultyMember>): string | nu
     validateStringRange(input.subject, 'Subject', 2, 100) ||
     validateStringRange(input.department, 'Department', 2, 100) ||
     (!input.teachingLevel || !TEACHING_LEVELS.includes(input.teachingLevel)
-      ? 'Please select a valid role (HR, High School, Clerk, Peon, or Cooking Staff).'
+      ? 'Please select a valid role (HM, High School, Clerk, Peon, or Cooking Staff).'
       : null) ||
     validateStringRange(input.shortIntro, 'Description', 1, 50000) ||
     validateStringRange(input.qualifications, 'Qualifications', 2, 300) ||
@@ -1224,7 +1236,7 @@ export interface FacultyOrderUpdate {
 
 /**
  * Places `targetMember` at `desiredPosition` (1-indexed) inside the unified staff ranking
- * (HR, Teacher, Clerk, Peon, Cooking Staff together) and returns only existing records whose displayOrder changes.
+ * (HM, Teacher, Clerk, Peon, Cooking Staff together) and returns only existing records whose displayOrder changes.
  */
 export function computeFacultyOrderUpdates(
   allFaculty: FacultyMember[],
@@ -1256,7 +1268,7 @@ export function computeFacultyOrderUpdates(
 
 /**
  * Moves `draggedId` to `targetId`'s position inside the unified staff ranking
- * (allows moving HR, Teacher, Clerk, Peon, and Cooking Staff freely relative to each other).
+ * (allows moving HM, Teacher, Clerk, Peon, and Cooking Staff freely relative to each other).
  */
 export function reorderFacultyWithinRole(
   allFaculty: FacultyMember[],

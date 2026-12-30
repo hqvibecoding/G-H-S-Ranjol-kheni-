@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Edit3, GripVertical, Trash2 } from 'lucide-react';
 import type { FacultyMember } from '../../types/portal';
 import {
+  formatStaffDisplayText,
   moveFacultyStepWithinRole,
   normalizeStaffRole,
   reorderFacultyWithinRole,
@@ -144,7 +145,7 @@ export function AdminFacultyOrderList({
           Uploaded Teachers &amp; Staff ({orderedMembers.length})
         </h3>
         <p className="text-xs text-slate-500">
-          All staff (HR, Teacher, Clerk, Peon, Cooking Staff) in one ranking — hold{' '}
+          All staff (HM, Teacher, Clerk, Peon, Cooking Staff) in one ranking — hold{' '}
           <GripVertical className="inline w-3.5 h-3.5 -mt-0.5 text-slate-600" aria-hidden="true" />{' '}
           to drag up/down.
         </p>

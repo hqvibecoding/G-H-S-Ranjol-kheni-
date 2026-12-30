@@ -5,12 +5,13 @@ export type TeachingLevel =
   | 'Science'
   | 'Commerce'
   | 'Arts'
+  | 'HM'
   | 'HR'
   | 'Clerk'
   | 'Peon'
   | 'Cooking Staff';
 
-export type StaffRole = 'HR' | 'High School' | 'Clerk' | 'Peon' | 'Cooking Staff';
+export type StaffRole = 'HM' | 'High School' | 'Clerk' | 'Peon' | 'Cooking Staff';
 
 export type SportLevel = 'District' | 'State' | 'National' | 'Inter-Collegiate';
 

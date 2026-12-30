@@ -172,7 +172,7 @@
 
 /* Smooth layout containment for faster browser paint & 120Hz flick scrolling */
 .section-perf-contain {
-  contain: layout style;
+  contain: style;
 }
 
 /* Distinct Instagram Story Quote Typography Styles */
@@ -294,7 +294,7 @@
 
 /* Safe layout containment so iOS/Android browsers never delay painting sections on scroll */
 .section-offscreen-perf {
-  contain: layout style;
+  contain: style;
 }
 
 /* Lighter blur on compact mobile GPUs so scrolling stays 60fps+ smoothly */

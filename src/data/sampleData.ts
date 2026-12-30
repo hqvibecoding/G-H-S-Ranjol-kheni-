@@ -121,23 +121,23 @@ export const SAMPLE_FACULTY: FacultyMember[] = [
     isSample: true,
   },
   {
-    id: 'fac_hr_01',
+    id: 'fac_hm_01',
     fullName: 'Mrs. Kavita Rao',
-    subject: 'Human Resources & Administration',
-    department: 'HR & Staff Office',
-    teachingLevel: 'HR',
+    subject: 'Headmaster / Headmistress & Administration',
+    department: 'HM & School Administration',
+    teachingLevel: 'HM',
     shortIntro:
-      'Oversees faculty onboarding, staff welfare, attendance coordination, and transparent institutional administration.',
-    qualifications: 'M.B.A. (HR Management), B.Com.',
+      'Leads school academic quality, staff coordination, student welfare, and transparent institutional administration.',
+    qualifications: 'M.A., B.Ed., School Leadership Certification',
     degreesAndCerts: [
-      'M.B.A. Human Resource Management',
-      'Certified School Administration Officer',
+      'M.A. Education & School Management',
+      'Certified Secondary School Headmistress (HM)',
     ],
     experienceYears: 12,
     achievements:
-      'Digitized school staff records and streamlined parent-office coordination across academic terms.',
+      'Digitized school staff records and strengthened parent-school coordination across academic terms.',
     verifiedDetails:
-      'Sample preview profile · HR & Office Administration · Mon–Sat 09:30–16:00.',
+      'Sample preview profile · HM & School Administration · Mon–Sat 09:30–16:00.',
     photoUrl: ASSET_IMAGES.facultyChem,
     portraitTheme: 'mist-cobalt',
     displayOrder: 3,

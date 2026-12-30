@@ -15,6 +15,7 @@ import {
   FACULTY_PAGE_SIZE,
   STAFF_ROLES,
   type StaffRoleOption,
+  formatStaffDisplayText,
   getFacultyAlignment,
   getPaginatedFaculty,
   getStaffRoleBadgeLabel,
@@ -51,13 +52,14 @@ function FacultyRow({
   onSelect,
 }: FacultyRowProps) {
   const rowRef = useRef<HTMLElement | null>(null);
-  const isInView = useInView(rowRef, { once: true, amount: 0.12 });
+  const isInView = useInView(rowRef, { once: false, amount: 0.16 });
 
   const alignment = getFacultyAlignment(index);
   const isRight = alignment === 'right';
   const offset = isDesktop ? desktopCenterOffset : mobileCenterOffset;
   const startOffsetX = isRight ? -offset : offset;
-  const textRevealDelay = isDesktop ? 0.18 : 0.12;
+  const textRevealDelay = isDesktop ? 0.14 : 0.08;
+  const normalizedRole = normalizeStaffRole(member.teachingLevel);
 
   return (
     <article
@@ -94,10 +96,10 @@ function FacultyRow({
                   : { opacity: 0, x: startOffsetX }
             }
             transition={{
-              duration: isInView ? (isDesktop ? 0.62 : 0.48) : 0.2,
+              duration: isInView ? (isDesktop ? 0.58 : 0.44) : 0.24,
               ease: [0.16, 1, 0.3, 1],
             }}
-            className="relative flex flex-col items-center group"
+            className="relative flex flex-col items-center group will-change-transform"
           >
             <div className="relative p-1 sm:p-2 rounded-full bg-white/95 border border-white shadow-[inset_0_1px_0_rgba(255,255,255,1),0_16px_30px_-10px_rgba(15,23,42,0.2),0_4px_12px_-3px_rgba(15,23,42,0.09)] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-y-1 group-hover:scale-[1.03]">
               <LazyImage
@@ -113,10 +115,10 @@ function FacultyRow({
                 className="w-full h-full object-cover object-top"
               />
 
-              {/* Repeating Floating Pop-Up Badge on HR, Clerk, Peon & Cooking Staff Photos */}
+              {/* Repeating Floating Pop-Up Badge on HM, Clerk, Peon & Cooking Staff Photos */}
               {isSpecialStaffRole(member.teachingLevel) && (
                 <motion.span
-                  data-testid={`staff-role-badge-${member.teachingLevel.toLowerCase().replace(/\s+/g, '-')}`}
+                  data-testid={`staff-role-badge-${normalizedRole.toLowerCase().replace(/\s+/g, '-')}`}
                   initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.85, y: 6 }}
                   animate={
                     prefersReducedMotion
@@ -141,11 +143,11 @@ function FacultyRow({
                         }
                   }
                   className={`pointer-events-none absolute -bottom-1.5 sm:-bottom-2 left-1/2 -translate-x-1/2 z-20 px-2.5 sm:px-3.5 py-0.5 sm:py-1 rounded-full border text-[10px] sm:text-xs font-bold uppercase tracking-[0.12em] shadow-[0_8px_18px_-6px_rgba(15,23,42,0.3)] whitespace-nowrap ${
-                    member.teachingLevel === 'HR'
+                    normalizedRole === 'HM'
                       ? 'bg-blue-700 border-blue-200/90 text-white'
-                      : member.teachingLevel === 'Clerk'
+                      : normalizedRole === 'Clerk'
                       ? 'bg-indigo-700 border-indigo-200/90 text-white'
-                      : member.teachingLevel === 'Cooking Staff'
+                      : normalizedRole === 'Cooking Staff'
                       ? 'bg-amber-600 border-amber-200/90 text-white'
                       : 'bg-emerald-700 border-emerald-200/90 text-white'
                   }`}
@@ -178,7 +180,7 @@ function FacultyRow({
             delay: isInView && !prefersReducedMotion ? textRevealDelay : 0,
             ease: [0.16, 1, 0.3, 1],
           }}
-          className={`row-start-1 self-center min-w-0 space-y-1.5 sm:space-y-3.5 ${
+          className={`row-start-1 self-center min-w-0 space-y-1.5 sm:space-y-3.5 will-change-transform ${
             isRight ? 'col-start-1 text-right' : 'col-start-2 text-left'
           }`}
         >
@@ -188,10 +190,10 @@ function FacultyRow({
             }`}
           >
             <span className="font-medium text-slate-800 truncate min-w-0">
-              {member.subject}
+              {formatStaffDisplayText(member.subject)}
             </span>
             <span aria-hidden="true" className="hidden sm:inline shrink-0">·</span>
-            <span className="hidden sm:inline truncate">{member.department}</span>
+            <span className="hidden sm:inline truncate">{formatStaffDisplayText(member.department)}</span>
             <span aria-hidden="true" className="shrink-0">·</span>
             <span className="font-mono-tabular whitespace-nowrap shrink-0">
               {member.experienceYears === 0
@@ -203,12 +205,12 @@ function FacultyRow({
           </div>
 
           <p className="text-xs sm:text-base md:text-lg text-slate-700 leading-relaxed max-w-2xl line-clamp-3 sm:line-clamp-5 break-words whitespace-pre-line">
-            {member.shortIntro}
+            {formatStaffDisplayText(member.shortIntro)}
           </p>
 
           <div className="hidden sm:block text-xs text-slate-500 pt-0.5">
             <span className="font-medium text-slate-700">Qualifications:</span>{' '}
-            {member.qualifications}
+            {formatStaffDisplayText(member.qualifications)}
           </div>
 
           <div
@@ -249,7 +251,7 @@ function FacultyRow({
             {member.fullName}
           </h3>
           <p className="text-[11px] sm:text-xs font-medium text-blue-800 mt-0.5">
-            {normalizeStaffRole(member.teachingLevel)}
+            {normalizedRole}
           </p>
         </motion.div>
       </div>
@@ -307,19 +309,19 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
           whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 'some' }}
+          viewport={{ once: false, amount: 'some' }}
           transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
           className="space-y-5 sm:space-y-6 mb-10 sm:mb-14"
         >
           <div className="max-w-2xl space-y-2.5 sm:space-y-3">
             <p className="text-[11px] sm:text-xs font-medium uppercase tracking-widest text-blue-800">
-              HR, Educators, Office, Support &amp; Cooking Staff
+              HM, Educators, Office, Support &amp; Cooking Staff
             </p>
             <h2 className="font-display section-headline-single font-semibold text-slate-950">
               Faculty &amp; Staff
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              Meet the dedicated HR leadership, High School educators, office clerk, campus support, and cooking staff guiding GOVT High School every day.
+              Meet the dedicated HM leadership, High School educators, office clerk, campus support, and cooking staff guiding GOVT High School every day.
             </p>
           </div>
 
@@ -445,16 +447,16 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
                     {normalizeStaffRole(activeFaculty.teachingLevel)}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>{activeFaculty.department}</span>
+                  <span>{formatStaffDisplayText(activeFaculty.department)}</span>
                 </div>
                 <h3 className="font-display text-3xl font-semibold text-slate-950">
                   {activeFaculty.fullName}
                 </h3>
                 <p className="text-sm font-medium text-slate-700">
-                  {activeFaculty.subject}
+                  {formatStaffDisplayText(activeFaculty.subject)}
                 </p>
                 <p className="text-sm text-slate-600 leading-relaxed pt-1 whitespace-pre-line break-words">
-                  {activeFaculty.shortIntro}
+                  {formatStaffDisplayText(activeFaculty.shortIntro)}
                 </p>
               </div>
             </div>
@@ -466,7 +468,7 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
                   Educational Qualifications
                 </div>
                 <p className="text-sm font-medium text-slate-900">
-                  {activeFaculty.qualifications}
+                  {formatStaffDisplayText(activeFaculty.qualifications)}
                 </p>
               </div>
 
@@ -512,7 +514,7 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
                   Professional Achievements
                 </h4>
                 <p className="text-sm text-slate-700 leading-relaxed">
-                  {activeFaculty.achievements}
+                  {formatStaffDisplayText(activeFaculty.achievements)}
                 </p>
               </div>
             )}
@@ -548,7 +550,7 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
 
             {activeFaculty.verifiedDetails && (
               <div className="pt-4 border-t border-slate-200/80 text-xs text-slate-500">
-                {activeFaculty.verifiedDetails}
+                {formatStaffDisplayText(activeFaculty.verifiedDetails)}
               </div>
             )}
           </div>
@@ -569,7 +571,7 @@ export function FacultySection({ faculty, loading }: FacultySectionProps) {
                 src={previewCertUrl}
                 alt="Faculty achievement certificate"
                 referrerPolicy="no-referrer"
-                className="w-full max-h-[70vh] object-contain mx-auto"
+                className="w-full max-h-[58dvh] sm:max-h-[70dvh] object-contain mx-auto"
               />
             </div>
             <div className="flex justify-end">

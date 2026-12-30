@@ -385,7 +385,7 @@ export function DrawingsSection({ drawings, loading }: DrawingsSectionProps) {
                       playsInline
                       preload="metadata"
                       onError={() => setVideoError(true)}
-                      className="w-full max-h-[75vh] aspect-video object-contain bg-black"
+                      className="w-full max-h-[56dvh] sm:max-h-[70dvh] aspect-video object-contain bg-black"
                     />
                   )
                 ) : activeVideoParsed?.kind === 'youtube' ||
@@ -410,8 +410,8 @@ export function DrawingsSection({ drawings, loading }: DrawingsSectionProps) {
                   fallbackType="event"
                   fallbackName={activeItem.title}
                   wrapperClassName="w-full bg-slate-50"
-                  loadingMinHeightClass="min-h-[260px] sm:min-h-[380px]"
-                  className="block w-full h-auto max-h-[75vh] object-contain mx-auto"
+                  loadingMinHeightClass="min-h-[200px] sm:min-h-[340px]"
+                  className="block w-full h-auto max-h-[56dvh] sm:max-h-[70dvh] object-contain mx-auto"
                 />
               )}
 

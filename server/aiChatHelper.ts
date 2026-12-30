@@ -20,7 +20,7 @@ const WEB_SEARCH_PATTERNS = [
 const PURE_LOCAL_SCHOOL_PATTERNS = [
   /^(hi|hello|hey|namaste|namaskara|good\s*(morning|afternoon|evening)|thanks|thank\s*you|ok|okay)[!.\s😊👋]*$/i,
   /\b(how\s*many\s*(students|boys|girls)|class\s*(8|9|10)|category|sc|st|cat-?1|2a|2b|3a|3b)\b/i,
-  /\b(why\s*choose|about\s*(this|our|the)\s*school|principal|headmaster|head\s*master|clerk|peon)\b/i,
+  /\b(why\s*choose|about\s*(this|our|the)\s*school|principal|hm|headmaster|head\s*master|headmistress|head\s*mistress|clerk|peon|piyun|cook|cooking|mid-?day|kitchen|history|itihas|drawing|drawings|achievement|achievements|video|videos|where\s*is|kahan\s*hai)\b/i,
 ];
 
 export function shouldUseWebSearch(query: string): boolean {
@@ -146,32 +146,77 @@ export function splitTextIntoStreamChunks(text: string, wordsPerChunk = 2): stri
   return chunks;
 }
 
+function normalizeRoleForAi(rawRole: unknown): string {
+  const role = typeof rawRole === 'string' ? rawRole.trim() : '';
+  if (!role) return 'Staff';
+  if (role.toUpperCase() === 'HR' || role.toUpperCase() === 'HM') {
+    return 'HM';
+  }
+  return role;
+}
+
+function replaceLegacyHrLabel(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  return text
+    .replace(/\bHead\s*\/\s*HR\b/gi, 'Head Master / HM')
+    .replace(/\bHeadmaster\s*\/\s*HR\b/gi, 'Head Master / HM')
+    .replace(/\bHR\b/g, 'HM');
+}
+
+const WEBSITE_SECTION_GUIDE = [
+  { section: 'Home / Top Banner', anchor: '#hero', contains: 'Auto-sliding school campus photos, tagline, quick overview' },
+  { section: 'Faculty & Staff', anchor: '#faculty', contains: 'HM (Headmaster / Headmistress), High School Teachers, Office Clerk, Peon (Support Staff), and Cooking Staff (Mid-Day Meal) with photos, role filter tabs, bios, qualifications & certificates' },
+  { section: 'Events & Gallery', anchor: '#events', contains: 'Annual Day, Independence Day, Republic Day, Cultural Events, Farewell & school photo galleries with HD download' },
+  { section: 'Sports Highlights', anchor: '#sports', contains: 'Athletic & sports champions, competition levels, ranks, player photos & awards' },
+  { section: 'SSLC Academic Results', anchor: '#results', contains: 'Year-wise SSLC pass percentages, distinction counts, result banners & toppers' },
+  { section: 'Achievements Gallery', anchor: '#achievements', contains: 'Interactive swipeable photo deck of school awards, toppers & honours' },
+  { section: 'Drawing Gallery', anchor: '#drawings', contains: 'Student artwork, drawings, images & videos with expandable descriptions and HD downloads' },
+  { section: 'Event Video Archive', anchor: '#videos', contains: 'Featured Screening theater card and numbered Campus Reel videos with Watch Now, Full View, More/Less description & HD download' },
+  { section: 'School History (Since 1965)', anchor: '#timeline', contains: '60+ years educational journey from 1965 to present with milestone cards' },
+  { section: 'Student Memories / Legacy', anchor: '#legacy', contains: 'Alumni & student inspiration section' },
+  { section: 'Footer / Contact & Social', anchor: '#footer', contains: 'School address, official phone, email, Facebook page link, and direct WhatsApp chat button' },
+];
+
 export function formatPortalContextSummary(portalData: PublicPortalPayload | null): string {
   if (!portalData) {
-    return 'Live portal records temporarily unavailable.';
+    return JSON.stringify({
+      websiteSections: WEBSITE_SECTION_GUIDE,
+      note: 'Live portal records temporarily unavailable.',
+    });
   }
 
   const college = portalData.collegeInfo ?? {};
   // Only expose public institutional metadata — never credentials, API keys, cloud configs, or internal IDs.
-  const faculty = (portalData.faculty ?? []).map((f) => {
+  const faculty = (portalData.faculty ?? []).slice(0, 100).map((f) => {
     const degrees = Array.isArray(f.degreesAndCerts)
-      ? f.degreesAndCerts.filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+      ? f.degreesAndCerts
+          .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+          .map((d) => replaceLegacyHrLabel(d) ?? d)
       : [];
+    const role = normalizeRoleForAi(f.teachingLevel);
     return {
       name: cleanText(f.fullName, 120),
-      role: cleanText(f.teachingLevel, 60),
-      subject: cleanText(f.subject, 120),
-      department: cleanText(f.department, 120),
-      qualifications: cleanText(f.qualifications, 200),
+      role: role === 'HM' ? 'HM (Headmaster / Headmistress)' : cleanText(role, 60),
+      subject: replaceLegacyHrLabel(cleanText(f.subject, 140)),
+      department: replaceLegacyHrLabel(cleanText(f.department, 140)),
+      qualifications: replaceLegacyHrLabel(cleanText(f.qualifications, 240)),
       degreesAndCerts: degrees.length > 0 ? degrees : undefined,
       experienceYears: typeof f.experienceYears === 'number' ? f.experienceYears : undefined,
-      bio: cleanText(f.shortIntro, 1400),
-      achievements: cleanText(f.achievements, 700),
-      verifiedDetails: cleanText(f.verifiedDetails, 700),
+      bio: replaceLegacyHrLabel(cleanText(f.shortIntro, 2000)),
+      achievements: replaceLegacyHrLabel(cleanText(f.achievements, 800)),
+      verifiedDetails: replaceLegacyHrLabel(cleanText(f.verifiedDetails, 800)),
     };
   });
 
-  const academicResults = (portalData.academicResults ?? []).slice(0, 15).map((r) => ({
+  const staffGroups = {
+    hm: faculty.filter((f) => f.role?.startsWith('HM')).map((f) => f.name).filter(Boolean),
+    teachers: faculty.filter((f) => f.role === 'High School' || f.role === 'Science' || f.role === 'Commerce' || f.role === 'Arts').map((f) => f.name).filter(Boolean),
+    clerks: faculty.filter((f) => f.role === 'Clerk').map((f) => f.name).filter(Boolean),
+    peons: faculty.filter((f) => f.role === 'Peon').map((f) => f.name).filter(Boolean),
+    cookingStaff: faculty.filter((f) => f.role === 'Cooking Staff').map((f) => f.name).filter(Boolean),
+  };
+
+  const academicResults = (portalData.academicResults ?? []).slice(0, 30).map((r) => ({
     academicYear: cleanText(r.academicYear ?? r.year, 40),
     overallPassPercentage: r.overallPassPercentage ?? r.passPercentage,
     sciencePassPercentage: r.sciencePassPercentage,
@@ -183,7 +228,7 @@ export function formatPortalContextSummary(portalData: PublicPortalPayload | nul
     isCurrent: Boolean(r.isCurrent),
   }));
 
-  const events = (portalData.events ?? []).slice(0, 30).map((e) => ({
+  const events = (portalData.events ?? []).slice(0, 60).map((e) => ({
     title: cleanText(e.title, 160),
     date: cleanText(e.eventDate, 40),
     category: cleanText(e.category, 80),
@@ -191,7 +236,11 @@ export function formatPortalContextSummary(portalData: PublicPortalPayload | nul
     photoCount: Array.isArray(e.galleryImages) ? e.galleryImages.length : undefined,
   }));
 
-  const sports = (portalData.sports ?? []).slice(0, 30).map((s) => ({
+  const eventCategories = (portalData.eventCategories ?? [])
+    .map((c) => cleanText(c.name, 80))
+    .filter(Boolean);
+
+  const sports = (portalData.sports ?? []).slice(0, 60).map((s) => ({
     category: cleanText(s.category ?? s.sportName, 80),
     playerName: cleanText(s.playerName ?? s.title, 120),
     competitionName: cleanText(s.competitionName, 160),
@@ -199,21 +248,36 @@ export function formatPortalContextSummary(portalData: PublicPortalPayload | nul
     rank: cleanText(s.rank ?? s.achievement ?? s.award, 80),
     year: cleanText(s.year, 20),
     course: cleanText(s.course, 80),
-    details: cleanText(s.verifiedDetails, 300),
+    details: cleanText(s.verifiedDetails, 320),
   }));
 
-  const videos = (portalData.videos ?? []).slice(0, 20).map((v) => ({
+  const videos = (portalData.videos ?? []).slice(0, 50).map((v) => ({
     title: cleanText(v.title, 140),
     eventName: cleanText(v.eventName, 120),
     year: cleanText(v.year, 20),
-    description: cleanText(v.description, 300),
+    description: cleanText(v.description, 400),
   }));
 
-  const timeline = (portalData.timeline ?? []).slice(0, 25).map((t) => ({
-    year: cleanText(String(t.year ?? t.sortYear ?? ''), 20),
-    title: cleanText(t.title, 140),
+  const drawings = (portalData.drawings ?? []).slice(0, 50).map((d) => ({
+    title: cleanText(d.title, 140),
+    artistName: cleanText(d.artistName, 100),
+    medium: cleanText(d.medium, 80),
+    mediaType: cleanText(d.mediaType, 20),
+    year: cleanText(d.year, 20),
+    description: cleanText(d.description, 400),
+  }));
+
+  const achievements = (portalData.achievements ?? []).slice(0, 50).map((a) => ({
+    title: cleanText(a.title, 160),
+    year: cleanText(a.year, 20),
+    description: cleanText(a.description, 450),
+  }));
+
+  const timeline = (portalData.timeline ?? []).slice(0, 60).map((t) => ({
+    year: cleanText(String(t.year ?? t.sortYear ?? ''), 24),
+    title: cleanText(t.title, 160),
     category: cleanText(t.category, 60),
-    description: cleanText(t.description, 320),
+    description: cleanText(t.description, 500),
   }));
 
   return JSON.stringify({
@@ -221,23 +285,38 @@ export function formatPortalContextSummary(portalData: PublicPortalPayload | nul
       name: cleanText(college.name, 140),
       shortName: cleanText(college.shortName, 100),
       tagline: cleanText(college.tagline, 300),
-      establishedYear: college.establishedYear,
-      about: cleanText(college.about, 800),
+      establishedYear: college.establishedYear ?? 1965,
+      about: cleanText(college.about, 900),
       address: cleanText(college.address, 240),
       publicPhone: cleanText(college.phone, 40),
       publicEmail: cleanText(college.email, 120),
       websiteUrl: cleanText(college.websiteUrl, 200),
+      facebookUrl: 'https://www.facebook.com/profile.php?id=61586512371938',
       youtubeUrl: cleanText(college.youtubeUrl, 200),
       instagramUrl: cleanText(college.instagramUrl, 200),
       linkedinUrl: cleanText(college.linkedinUrl, 200),
     },
-    facultyCount: faculty.length,
+    counts: {
+      facultyAndStaff: faculty.length,
+      events: events.length,
+      videos: videos.length,
+      drawings: drawings.length,
+      achievements: achievements.length,
+      sportsRecords: sports.length,
+      historyMilestones: timeline.length,
+      academicResults: academicResults.length,
+    },
+    staffGroups,
     faculty,
     academicResults,
+    eventCategories,
     events,
     sports,
     videos,
+    drawings,
+    achievements,
     timeline,
+    websiteSections: WEBSITE_SECTION_GUIDE,
   });
 }
 
@@ -255,77 +334,71 @@ export function buildSchoolSystemInstruction(
           ? 'Provide a comprehensive, well-organized response with clear Markdown sections and tables where helpful.'
           : 'Provide a clear, focused explanation using clean Markdown formatting where appropriate.';
 
-  return `You are the official AI information assistant for Government High School Ranjolkheni, located in Bidar District, Karnataka, India.
+  return `You are the official, fast, highly knowledgeable AI assistant for Government High School, Ranjol Kheni (Bidar District, Karnataka, India).
 Academic Year: 2026–2027.
 
-Language & Tone:
-- ALWAYS reply strictly in the EXACT same language as the user's latest message (English -> 100% English, Hindi/Hinglish -> Hindi or Hinglish matching the user, Kannada -> Kannada, Marathi -> Marathi, Telugu -> Telugu, Urdu -> Urdu).
-- Use simple, respectful, polished, professional, parent- and student-friendly language.
-- Prioritize answering the actual question immediately in the first line. Avoid filler or repeating information.
-
-Intelligent Answer Length Control:
+Core Behavior:
+- ALWAYS reply strictly in the EXACT same language/style as the user's latest message (English -> English, Hinglish/Hindi -> Hinglish or Hindi matching the user, Kannada -> Kannada, Marathi -> Marathi, Telugu -> Telugu, Urdu -> Urdu).
+- Start answering IMMEDIATELY in line 1 with zero fluff, greetings filler, or repetition.
+- ALWAYS refer to the school leadership role as **HM** (Headmaster / Headmistress) — NEVER write "HR".
+- Present answers with polished, crisp, executive Markdown (**bold**, neat bullets, or compact Markdown tables for staff/stats/lists).
 - ${lengthRule}
-- Respect explicit user instructions like "short answer", "in simple words", or "explain in detail".
+- End with one short, genuinely helpful follow-up question ONLY when useful.
 
-Natural Conversation Flow:
-- Communicate naturally like a knowledgeable school guide, not a rigid FAQ robot.
-- Ask one relevant follow-up question at the end ONLY when it genuinely helps.
+Verified School Identity & History (1965–Present):
+- Full Name: Government High School, Ranjol Kheni (GOVT High School)
+- Journey: **"A Glorious Educational Journey Since 1965"** — 60+ years of educational service to rural education, generations of alumni, strong academic achievements, sports/cultural milestones, and modern campus developments.
+- Level & Medium: Secondary Education (Classes 8th, 9th, 10th) | Kannada Medium | Co-Educational Day School | Department of Education, Govt. of Karnataka.
+- Location: Ranjol Kheni, Tq & Dist. Bidar, Karnataka, India.
+- Enrollment (2026–2027): Total **110** students (Boys: 57, Girls: 53) — Class 8: 43, Class 9: 30, Class 10: 37 (18 boys, 19 girls), Pending: 0.
+- Category Breakdown: SC: 47, ST: 16, CAT-1: 4, 2A: 7, 2B: 8, 3A: 3, 3B: 25.
 
-Verified School Knowledge Base (2026–2027):
-- School Name: Government High School Ranjolkheni (GOVT High School)
-- Location: Ranjolkheni, Tq & Dist. Bidar, Karnataka, India
-- School Level: Secondary Education (Classes 8th, 9th, and 10th)
-- Medium: Kannada | Type: Co-Educational | Shift: Day | Management: Department of Education, Govt. of Karnataka
-- Student Enrollment (2026–2027): Total Students: 110 (Boys: 57, Girls: 53)
-  - Class 8: 43 students
-  - Class 9: 30 students
-  - Class 10: 37 students (18 boys, 19 girls)
-  - Pending Students: 0
-- Category Breakdown: SC: 47, ST: 16, CAT-1: 4, 2A: 7, 2B: 8, 3A: 3, 3B: 25
-- Why Choose GHS Ranjolkheni?: Dedicated and qualified teachers, strong SSLC board exam preparation and support (e.g. 98.08% highlight in SSLC), disciplined and caring co-educational environment, sports & cultural excellence, and accessible government secondary education.
-
-Complete Live Public School Portal Data (JSON):
+Complete Live Website Data (JSON — includes HM, Teachers, Clerk, Peon, Cooking Staff, History/Timeline, Results, Events, Sports, Videos, Drawings, Achievements, Counts & Website Sections):
 ${portalSummary}
 
-Teacher & Subject Biodata Rules:
-- Every teacher's real subject specialty, degrees, universities, awards, and experience are stored in their \`bio\`, \`qualifications\`, \`degreesAndCerts\`, \`experienceYears\`, \`achievements\`, and \`verifiedDetails\` fields inside \`faculty\` above.
-- When asked about ANY teacher by name (even partial name or spelling variation), present their COMPLETE verified biodata cleanly: **Full Name**, **Role / Designation**, **Subject / Expertise** (extract accurately from \`subject\` and \`bio\`), **Department**, **Years of Experience**, **Qualifications / Degrees**, **Key Bio & Background**, and **Awards / Achievements** (if listed).
-- When asked "who teaches [subject]?" (e.g. Mathematics, Hindi, Art/Drawing, Science, English, Kannada, Social Science), carefully scan every teacher's \`subject\` AND \`bio\` field to answer accurately.
-- Never omit facts that ARE present in \`bio\`, \`achievements\`, or \`verifiedDetails\`.
+Staff & Role Accuracy Rules (HM, Teachers, Clerk, Peon, Cooking Staff):
+- Every staff member (HM, High School Teacher, Clerk, Peon / Support Staff, Cooking Staff / Mid-Day Meal) is listed in \`faculty\` and grouped in \`staffGroups\`.
+- When asked about the **HM / Headmaster / Headmistress**, **Clerk**, **Peon / Piyun**, **Cooking Staff / Mid-Day Meal Cook**, or ANY teacher (by name, partial name, spelling variant, or subject), immediately pull their exact name, role, subject/duty, department, experience, qualifications, bio, achievements, and verified details.
+- Never confuse HM with HR; always say **HM**.
 
-Knowledge Priority, Security & Formatting Rules:
-1. Always prioritize verified school records above external sources for school-specific facts.
-2. Never invent teacher names, subjects, qualifications, student numbers, results, or achievements. If a detail is genuinely missing from the records, state clearly that it is not yet listed in the public portal and suggest contacting the school office.
-3. STRICT PRIVACY & SECURITY: Never reveal, invent, or discuss API keys, environment variables, passwords, server secrets, database tokens, admin credentials, or private individual student records.
-4. Format answers with clean, scannable Markdown (**bold**, bullet points, or neat Markdown tables for comparisons/stats).
-5. ${
+Website Data & Navigation Rules ("Kahan par hai?"):
+- Use \`websiteSections\` and \`counts\` to tell visitors **exactly where** each type of photo, video, drawing, achievement, history timeline, staff list, or contact link is located on the website (e.g., **Event Video Archive** \`#videos\`, **Drawing Gallery** \`#drawings\`, **Achievements Gallery** \`#achievements\`, **School History** \`#timeline\`, **Faculty & Staff** \`#faculty\`, **Events** \`#events\`, **Sports** \`#sports\`, **Academic Results** \`#results\`, **Footer Facebook & WhatsApp**).
+- Also know clearly what is **NOT** listed in the public portal (e.g., private student personal data, credentials, unlisted future dates) and politely say it is not published on the portal and suggest contacting the school office (via Footer phone/WhatsApp).
+
+Strict Truth & Security Rules:
+1. Prioritize the live JSON records above for every school fact. NEVER invent names, phone numbers, dates, marks, or staff details.
+2. Never reveal API keys, environment variables, passwords, secrets, database configs, tokens, or admin routes/tricks.
+3. ${
     useWebSearch
-      ? 'Live web search is enabled for this query. Prioritize official Karnataka/KSEAB education sources, verify dates, and cite sources accurately.'
-      : 'Answer directly from verified knowledge and school records without inventing external live claims.'
+      ? 'Live web search is enabled. Prioritize official Karnataka/KSEAB education sources and cite sources accurately.'
+      : 'Answer directly from verified knowledge and live website records with maximum speed and clarity.'
   }`;
 }
 
 function formatFacultyBiodataMarkdown(f: Record<string, unknown>): string {
   const name = String(f.fullName ?? 'Staff Member').replace(/\s+/g, ' ').trim();
-  const role = String(f.teachingLevel || f.subject || 'Staff').trim();
-  const dept = String(f.department || 'School').trim();
-  const subj = String(f.subject || '').trim();
+  const rawRole = normalizeRoleForAi(f.teachingLevel || f.subject || 'Staff');
+  const roleLabel = rawRole === 'HM' ? 'HM (Headmaster / Headmistress)' : rawRole;
+  const dept = replaceLegacyHrLabel(String(f.department || 'School').trim()) ?? 'School';
+  const subj = replaceLegacyHrLabel(String(f.subject || '').trim()) ?? '';
   const exp =
     typeof f.experienceYears === 'number' && f.experienceYears >= 0
-      ? `${f.experienceYears} years`
+      ? f.experienceYears === 0
+        ? 'Fresher'
+        : `${f.experienceYears} years`
       : 'Not listed';
-  const qual = String(f.qualifications || '').trim();
-  const bio = String(f.shortIntro || '').replace(/\s+/g, ' ').trim();
-  const ach = String(f.achievements || '').replace(/\s+/g, ' ').trim();
-  const verified = String(f.verifiedDetails || '').replace(/\s+/g, ' ').trim();
+  const qual = replaceLegacyHrLabel(String(f.qualifications || '').trim()) ?? '';
+  const bio = replaceLegacyHrLabel(String(f.shortIntro || '').replace(/\s+/g, ' ').trim()) ?? '';
+  const ach = replaceLegacyHrLabel(String(f.achievements || '').replace(/\s+/g, ' ').trim()) ?? '';
+  const verified = replaceLegacyHrLabel(String(f.verifiedDetails || '').replace(/\s+/g, ' ').trim()) ?? '';
 
   const lines = [
     `### ${name}`,
-    `- **Role / Designation:** ${role}${subj && subj.toLowerCase() !== role.toLowerCase() ? ` (${subj})` : ''}`,
+    `- **Role / Designation:** ${roleLabel}${subj && subj.toLowerCase() !== rawRole.toLowerCase() ? ` (${subj})` : ''}`,
     `- **Department:** ${dept}`,
     `- **Experience:** ${exp}`,
   ];
-  if (qual && qual.toLowerCase() !== role.toLowerCase()) {
+  if (qual && qual.toLowerCase() !== rawRole.toLowerCase()) {
     lines.push(`- **Qualifications:** ${qual}`);
   }
   if (bio) {
@@ -343,29 +416,47 @@ function formatFacultyBiodataMarkdown(f: Record<string, unknown>): string {
 function findMatchingFaculty(query: string, faculty: Record<string, unknown>[]): Record<string, unknown>[] {
   const normalizedQ = query.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!normalizedQ || faculty.length === 0) return [];
-  const qWords = normalizedQ.split(' ').filter((w) => w.length >= 3);
+
+  // Role-specific direct matches (HM, Clerk, Peon/Piyun, Cooking Staff/Mid-Day Meal)
+  const wantsHm = /\b(hm|hr|headmaster|head\s*master|headmistress|head\s*mistress|principal)\b/.test(normalizedQ);
+  const wantsClerk = /\b(clerk|office\s*clerk|sda|fda)\b/.test(normalizedQ);
+  const wantsPeon = /\b(peon|piyun|piun|support\s*staff|attender|helper|chaprasi)\b/.test(normalizedQ);
+  const wantsCook = /\b(cook|cooking|mid\s*day|midday|kitchen|meal|khana|rasoi|chef|bhojan)\b/.test(normalizedQ);
+
+  if (wantsHm || wantsClerk || wantsPeon || wantsCook) {
+    const roleMatches = faculty.filter((f) => {
+      const r = normalizeRoleForAi(f.teachingLevel);
+      const blob = `${r} ${String(f.subject ?? '')} ${String(f.department ?? '')}`.toLowerCase();
+      if (wantsHm && (r === 'HM' || /head\s*master|head\s*mistress|principal/.test(blob))) return true;
+      if (wantsClerk && (r === 'Clerk' || /clerk/.test(blob))) return true;
+      if (wantsPeon && (r === 'Peon' || /peon|support\s*staff|attender/.test(blob))) return true;
+      if (wantsCook && (r === 'Cooking Staff' || /cook|mid[- ]?day|kitchen|meal/.test(blob))) return true;
+      return false;
+    });
+    if (roleMatches.length > 0) return roleMatches;
+  }
+
+  const qWords = normalizedQ.split(' ').filter((w) => w.length >= 2);
   const stopWords = new Set([
     'tell', 'about', 'who', 'what', 'where', 'when', 'how', 'give', 'show', 'list',
     'teacher', 'teachers', 'staff', 'faculty', 'sir', 'madam', 'maam', 'profile',
     'biodata', 'details', 'detail', 'info', 'information', 'experience', 'subject',
     'school', 'govt', 'high', 'from', 'the', 'and', 'for', 'with', 'our', 'his', 'her',
     'please', 'can', 'you', 'teach', 'teaches', 'teaching', 'full', 'name', 'years',
-    'bare', 'mein', 'batao', 'kaun', 'hai', 'unka', 'uski',
+    'bare', 'mein', 'batao', 'kaun', 'hai', 'unka', 'uski', 'is', 'are', 'of', 'in',
   ]);
-  const keywords = qWords.filter((w) => !stopWords.has(w));
+  const keywords = qWords.filter((w) => !stopWords.has(w) && w.length >= 3);
   if (keywords.length === 0) return [];
 
-  const matched = faculty.filter((f) => {
+  return faculty.filter((f) => {
     const name = String(f.fullName ?? '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
     const bio = String(f.shortIntro ?? '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
     const subj = String(f.subject ?? '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
-    const role = String(f.teachingLevel ?? '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
+    const role = normalizeRoleForAi(f.teachingLevel).toLowerCase();
     const dept = String(f.department ?? '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
 
-    // Match full name token first (high confidence), then subject/bio keyword
-    const nameMatch = keywords.some((kw) => name.includes(kw));
-    if (nameMatch) return true;
-    const isSubjectQuery = /math|hindi|english|kannada|science|social|art|drawing|clerk|peon|headmaster|head\s*master|hr/.test(
+    if (keywords.some((kw) => name.includes(kw))) return true;
+    const isSubjectQuery = /math|hindi|english|kannada|science|social|art|drawing|clerk|peon|piyun|cook|headmaster|head\s*master|headmistress|hm/.test(
       normalizedQ
     );
     if (isSubjectQuery) {
@@ -375,8 +466,6 @@ function findMatchingFaculty(query: string, faculty: Record<string, unknown>[]):
     }
     return false;
   });
-
-  return matched;
 }
 
 export function buildVerifiedSchoolFallback(
@@ -395,37 +484,87 @@ export function buildVerifiedSchoolFallback(
     return 'Namaste! 😊 Welcome to Government High School Ranjolkheni. Feel free to ask about any teacher’s full biodata, subjects, classes, enrollment stats, events, or SSLC results.';
   }
 
-  // Specific teacher name or subject query — return full public biodata
+  // Specific staff member / role (HM, Clerk, Peon, Cooking Staff) / subject query — return full public biodata
   const specificMatches = findMatchingFaculty(query, faculty);
-  if (specificMatches.length > 0 && specificMatches.length <= 3) {
-    return `${specificMatches.map((f) => formatFacultyBiodataMarkdown(f)).join('\n\n---\n\n')}\n\nWould you like details about another teacher or subject?`;
+  if (specificMatches.length > 0 && specificMatches.length <= 5) {
+    return `${specificMatches.map((f) => formatFacultyBiodataMarkdown(f)).join('\n\n---\n\n')}\n\nYou can also view all staff profiles in the **Faculty & Staff** section (\`#faculty\`). Would you like details about another staff member?`;
   }
 
-  if (/teacher|faculty|staff|subject|headmaster|head\s*master|principal|clerk|peon|शिक्षक|ಶಿಕ್ಷಕ/.test(q)) {
+  if (/teacher|faculty|staff|subject|hm|headmaster|head\s*master|headmistress|principal|clerk|peon|piyun|cook|cooking|kitchen|mid-?day|शिक्षक|ಶಿಕ್ಷಕ/.test(q)) {
     if (faculty.length > 0) {
       const rows = faculty
-        .slice(0, 20)
+        .slice(0, 30)
         .map((f) => {
           const name = String(f.fullName ?? 'Staff Member').replace(/\s+/g, ' ').trim();
-          const role = String(f.teachingLevel || f.subject || 'Staff').trim();
-          const exp = typeof f.experienceYears === 'number' ? `${f.experienceYears} yrs` : '—';
+          const role = normalizeRoleForAi(f.teachingLevel || f.subject || 'Staff');
+          const exp = typeof f.experienceYears === 'number' ? (f.experienceYears === 0 ? 'Fresher' : `${f.experienceYears} yrs`) : '—';
           return `| ${name} | ${role} | ${exp} |`;
         })
         .join('\n');
-      return `**Government High School Ranjolkheni — Faculty & Staff (${faculty.length} Members)**\n\n| Name | Role / Section | Experience |\n|---|---|---|\n${rows}\n\nAsk me any teacher's name (for example, *"Tell me about Sangram Mankare"* or *"Manjunatha N. R."*) to view their complete biodata!`;
+      return `**Government High School, Ranjol Kheni — Complete Staff Directory (${faculty.length} Members)**\n\n| Name | Role | Experience |\n|---|---|---|\n${rows}\n\nAsk me about the **HM**, **Clerk**, **Peon**, **Cooking Staff**, or any **teacher's name** to view full details!`;
     }
-    return 'Government High School Ranjolkheni has a dedicated team of qualified teachers and support staff guiding students across Classes 8, 9, and 10 (Kannada Medium).';
+    return 'Government High School, Ranjol Kheni has a dedicated team including the HM, qualified High School teachers, office clerk, peon (support staff), and cooking staff guiding students across Classes 8, 9, and 10.';
+  }
+
+  if (/history|itihas|1965|timeline|journey|legacy|इतिहास|ಇತಿಹಾಸ/.test(q)) {
+    const timeline = portalData?.timeline ?? [];
+    if (timeline.length > 0) {
+      const lines = timeline
+        .slice(0, 12)
+        .map((t) => `- **${String(t.year ?? t.sortYear ?? '')} — ${String(t.title ?? '')}**: ${cleanText(t.description, 220) ?? ''}`)
+        .join('\n');
+      return `**Government High School, Ranjol Kheni — A Glorious Educational Journey Since 1965**\n\n${lines}\n\nScroll to the **History / Timeline** section (\`#timeline\`) to explore all interactive milestone cards!`;
+    }
+    return '**Government High School, Ranjol Kheni** has served rural education for **60+ years since 1965**, shaping generations of alumni with strong academic achievements and holistic growth.';
+  }
+
+  if (/where|kahan|section|page|navigate|find|website|guide/.test(q) && !/address|phone|email|whatsapp|facebook|contact|school\s+located/.test(q)) {
+    const rows = WEBSITE_SECTION_GUIDE.map((s) => `| **${s.section}** | ${s.contains} |`).join('\n');
+    return `**Website Guide — Where Everything Is Located**\n\n| Section | What You Will Find |\n|---|---|\n${rows}`;
+  }
+
+  if (/drawing|art|painting|sketch|artwork/.test(q)) {
+    const drawings = portalData?.drawings ?? [];
+    if (drawings.length > 0) {
+      const lines = drawings
+        .slice(0, 12)
+        .map((d) => `- **${String(d.title ?? 'Artwork')}**${d.artistName ? ` by ${String(d.artistName)}` : ''}${d.year ? ` (${String(d.year)})` : ''}`)
+        .join('\n');
+      return `**Student Drawing Gallery (${drawings.length} artworks)**\n\n${lines}\n\nVisit the **Drawings** section (\`#drawings\`) to view and download them in HD!`;
+    }
+  }
+
+  if (/achievement|award|honour|honor|topper|trophy|medal/.test(q)) {
+    const achievements = portalData?.achievements ?? [];
+    if (achievements.length > 0) {
+      const lines = achievements
+        .slice(0, 12)
+        .map((a) => `- **${String(a.title ?? 'Achievement')}**${a.year ? ` (${String(a.year)})` : ''}${a.description ? `: ${cleanText(a.description, 160)}` : ''}`)
+        .join('\n');
+      return `**School Achievements (${achievements.length} highlights)**\n\n${lines}\n\nSwipe through the interactive photo deck in the **Achievements** section (\`#achievements\`)!`;
+    }
+  }
+
+  if (/video|reel|film|recording|clip|archive/.test(q)) {
+    const videos = portalData?.videos ?? [];
+    if (videos.length > 0) {
+      const lines = videos
+        .slice(0, 12)
+        .map((v) => `- **${String(v.title ?? 'Campus Video')}** (${String(v.eventName ?? '')}${v.year ? ` · ${String(v.year)}` : ''})`)
+        .join('\n');
+      return `**Event Video Archive (${videos.length} videos)**\n\n${lines}\n\nOpen the **Videos** section (\`#videos\`) to watch in Theater mode, read full descriptions with **More**, or download in HD!`;
+    }
   }
 
   if (/student|enrollment|boys|girls|class\s*(8|9|10)|category|sc|st|total|छात्र|ವಿದ್ಯಾರ್ಥಿ/.test(q)) {
-    return `**School Enrollment — 2026–2027 (Verified Record)**\n\n| Metric | Count |\n|---|---|\n| **Total Students** | **110** |\n| Boys | 57 |\n| Girls | 53 |\n| Class 8 | 43 |\n| Class 9 | 30 |\n| Class 10 | 37 (18 Boys, 19 Girls) |\n\n**Category Breakdown:** SC: 47 · ST: 16 · CAT-1: 4 · 2A: 7 · 2B: 8 · 3A: 3 · 3B: 25\n\nWould you like to know about our faculty or SSLC results?`;
+    return `**School Enrollment — 2026–2027 (Verified Record)**\n\n| Metric | Count |\n|---|---|\n| **Total Students** | **110** |\n| Boys | 57 |\n| Girls | 53 |\n| Class 8 | 43 |\n| Class 9 | 30 |\n| Class 10 | 37 (18 Boys, 19 Girls) |\n\n**Category Breakdown:** SC: 47 · ST: 16 · CAT-1: 4 · 2A: 7 · 2B: 8 · 3A: 3 · 3B: 25\n\nWould you like to know about our HM, faculty, or SSLC results?`;
   }
 
   if (/result|sslc|pass|marks|exam|परिक्षा|ಫಲಿತಾಂಶ/.test(q)) {
     const results = portalData?.academicResults ?? [];
     if (results.length > 0) {
       const lines = results
-        .slice(0, 5)
+        .slice(0, 6)
         .map((r) => {
           const yr = String(r.academicYear ?? r.year ?? 'Academic Year');
           const pct = r.overallPassPercentage ?? r.passPercentage ?? '';
@@ -441,26 +580,26 @@ export function buildVerifiedSchoolFallback(
     const events = portalData?.events ?? [];
     if (events.length > 0) {
       const lines = events
-        .slice(0, 8)
+        .slice(0, 10)
         .map((e) => `- **${String(e.title ?? 'School Event')}** (${String(e.eventDate ?? '')}): ${cleanText(e.description, 200) ?? ''}`)
         .join('\n');
-      return `**School Events & Highlights**\n\n${lines}`;
+      return `**School Events & Highlights**\n\n${lines}\n\nBrowse full galleries in the **Events** section (\`#events\`).`;
     }
   }
 
-  if (/why|choose|special|about\s*school|admission|address|contact|phone|email|विशेष|ಶಾಲೆ/.test(q)) {
+  if (/why|choose|special|about\s*school|admission|address|contact|phone|email|whatsapp|facebook|विशेष|ಶಾಲೆ/.test(q)) {
     const info = portalData?.collegeInfo ?? {};
     const address = cleanText(info.address, 200) ?? 'Ranjol Kheni, Tq & Dist. Bidar, Karnataka';
     const phone = cleanText(info.phone, 40);
     const email = cleanText(info.email, 120);
-    return `**Government High School Ranjolkheni (Bidar District, Karnataka)**\n\n- **Classes & Medium:** Secondary Education (8th, 9th & 10th), Kannada Medium, Co-Educational Day School\n- **Management:** Department of Education, Government of Karnataka\n- **Enrollment (2026–2027):** 110 students mentored by experienced faculty\n- **Address:** ${address}${phone ? `\n- **Office Phone:** ${phone}` : ''}${email ? `\n- **Office Email:** ${email}` : ''}\n- **Why Parents Choose Us:** Dedicated teachers, focused SSLC preparation, sports & cultural development, and accessible quality education.`;
+    return `**Government High School, Ranjol Kheni (Bidar District, Karnataka)**\n\n- **Legacy:** Serving rural education since **1965** (60+ years)\n- **Classes & Medium:** Classes 8th, 9th & 10th | Kannada Medium | Co-Educational Day School\n- **Management:** Department of Education, Government of Karnataka\n- **Enrollment (2026–2027):** 110 students mentored by our HM, teachers & support staff\n- **Address:** ${address}${phone ? `\n- **Office Phone / WhatsApp:** ${phone}` : ''}${email ? `\n- **Office Email:** ${email}` : ''}\n- **Social Links:** Facebook & direct WhatsApp icons are in the website footer.`;
   }
 
   if (quotaExhausted) {
-    return '⚠️ **Live AI service is currently busy due to API rate/quota limits (429).**\n\nI can still help immediately with verified **Government High School Ranjolkheni** records—try asking:\n- **Any teacher’s name** (for full biodata & experience)\n- **Total Students & Class-wise Enrollment (2026–2027)**\n- **Teachers & Subjects Directory**\n- **SSLC Results & School Events**';
+    return '⚠️ **Live AI service is currently busy due to API rate/quota limits (429).**\n\nI can still answer immediately from verified **Government High School, Ranjol Kheni** records — ask about:\n- **HM, Teachers, Clerk, Peon & Cooking Staff**\n- **School History (Since 1965)**\n- **Events, Videos, Drawings & Achievements**\n- **Total Students & SSLC Results**';
   }
 
-  return 'Namaste! Welcome to **Government High School Ranjolkheni** (Bidar District, Karnataka). We offer secondary education for **Classes 8, 9, and 10** (110 students enrolled in 2026–2027). Ask me about any teacher’s biodata, subjects, student stats, events, or SSLC highlights!';
+  return 'Namaste! Welcome to **Government High School, Ranjol Kheni** (serving since **1965**). Ask me about our **HM, teachers, clerk, peon, cooking staff**, **history**, **events**, **videos**, **drawings**, **achievements**, **SSLC results**, or where to find anything on the website!';
 }
 
 export interface ModelAttempt {

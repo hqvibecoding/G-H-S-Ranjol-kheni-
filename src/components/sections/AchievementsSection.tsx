@@ -476,8 +476,8 @@ export function AchievementsSection({
                 fallbackType="sport"
                 fallbackName={activeItem.title}
                 wrapperClassName="w-full"
-                loadingMinHeightClass="min-h-[260px] sm:min-h-[380px]"
-                className="block w-full h-auto max-h-[75vh] object-contain mx-auto bg-slate-950/5"
+                loadingMinHeightClass="min-h-[200px] sm:min-h-[340px]"
+                className="block w-full h-auto max-h-[56dvh] sm:max-h-[70dvh] object-contain mx-auto bg-slate-950/5"
               />
               {total > 1 && (
                 <>

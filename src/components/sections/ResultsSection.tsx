@@ -475,8 +475,8 @@ export function ResultsSection({ results, loading }: ResultsSectionProps) {
                 fallbackType="campus"
                 fallbackName={`Results ${selectedBanner.academicYear}`}
                 wrapperClassName="w-full"
-                loadingMinHeightClass="min-h-[240px] sm:min-h-[380px]"
-                className="block w-full h-auto max-h-[76vh] object-contain mx-auto bg-slate-950/5"
+                loadingMinHeightClass="min-h-[200px] sm:min-h-[340px]"
+                className="block w-full h-auto max-h-[56dvh] sm:max-h-[70dvh] object-contain mx-auto bg-slate-950/5"
               />
               {hasMultiple && (
                 <>

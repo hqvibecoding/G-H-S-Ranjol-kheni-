@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ChevronLeft,
@@ -235,20 +236,22 @@ export function StudentMemoriesSection({
       </div>
 
       {/* Full-Screen Instagram-Style Auto-Playing Story Viewer */}
-      <AnimatePresence>
-        {activeStory && activeStoryIndex !== null && (
-          <motion.div
-            key="ig-story-overlay"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            role="dialog"
-            aria-modal="true"
-            aria-label={`${activeStory.fullName} Story Viewer`}
-            data-testid="story-fullscreen-viewer"
-            className="fixed inset-0 z-[70] w-screen h-[100dvh] bg-slate-950 overflow-hidden select-none flex flex-col justify-between"
-          >
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {activeStory && activeStoryIndex !== null && (
+              <motion.div
+                key="ig-story-overlay"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${activeStory.fullName} Story Viewer`}
+                data-testid="story-fullscreen-viewer"
+                className="fixed inset-0 z-[95] w-screen h-[100dvh] bg-slate-950 overflow-hidden select-none flex flex-col justify-between"
+              >
             {/* Full-screen Edge-to-Edge Story Background (fills entire desktop & mobile viewport) */}
             <AnimatePresence mode="wait">
               <motion.div
@@ -472,9 +475,11 @@ export function StudentMemoriesSection({
                 <ChevronRight className="w-6 h-6" />
               </button>
             )}
-          </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </section>
   );
 }

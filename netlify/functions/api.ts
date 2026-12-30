@@ -128,6 +128,21 @@ const portalCache = createPublicPortalCache({
 let cachedSnapshotVersion = -1;
 let cachedSnapshotJson = '';
 let cachedSnapshotEtag = '';
+let cachedAiSummaryVersion = -1;
+let cachedAiSummary = '';
+
+function getCachedAiPortalSummary(portalData: PublicPortalPayload | null, version = -1): string {
+  if (!portalData) return formatPortalContextSummary(null);
+  if (version >= 0 && version === cachedAiSummaryVersion && cachedAiSummary) {
+    return cachedAiSummary;
+  }
+  const summary = formatPortalContextSummary(portalData);
+  if (version >= 0) {
+    cachedAiSummary = summary;
+    cachedAiSummaryVersion = version;
+  }
+  return summary;
+}
 
 const RATE_WINDOW_MS = 60_000;
 const SIGN_MAX_PER_WINDOW = 60;
@@ -275,6 +290,8 @@ export default async function handler(req: Request): Promise<Response> {
       cachedSnapshotVersion = -1;
       cachedSnapshotJson = '';
       cachedSnapshotEtag = '';
+      cachedAiSummaryVersion = -1;
+      cachedAiSummary = '';
       return jsonResponse({ invalidated: true });
     }
 
@@ -417,6 +434,7 @@ export default async function handler(req: Request): Promise<Response> {
 
         try {
           let portalData: PublicPortalPayload | null = portalCache.peek();
+          let portalVersion = portalData ? cachedSnapshotVersion : -1;
           if (!portalData) {
             try {
               const res = await Promise.race([
@@ -424,6 +442,7 @@ export default async function handler(req: Request): Promise<Response> {
                 new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
               ]);
               portalData = res ? res.value : null;
+              portalVersion = res ? res.version : -1;
             } catch {
               portalData = null;
             }
@@ -434,7 +453,7 @@ export default async function handler(req: Request): Promise<Response> {
           const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
           const useWebSearch = shouldUseWebSearch(lastUserMessage);
           const budgetTier = classifyQueryBudget(lastUserMessage);
-          const portalSummary = formatPortalContextSummary(portalData);
+          const portalSummary = getCachedAiPortalSummary(portalData, portalVersion);
           const systemInstruction = buildSchoolSystemInstruction(portalSummary, budgetTier, useWebSearch);
           const conversationText = messages
             .map((m) => `${m.role === 'user' ? 'Visitor' : 'Assistant'}: ${m.content}`)
@@ -522,7 +541,7 @@ export default async function handler(req: Request): Promise<Response> {
             for (const chunk of splitTextIntoStreamChunks(fallbackReply, 2)) {
               if (req.signal.aborted) break;
               sendEvent({ text: chunk });
-              await new Promise((resolve) => setTimeout(resolve, 16));
+              await new Promise((resolve) => setTimeout(resolve, 12));
             }
           }
 

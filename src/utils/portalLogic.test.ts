@@ -496,7 +496,7 @@ test('getResultDescriptionPreview splits multi-line descriptions cleanly', async
   );
 });
 
-test('staff role helpers support HR, High School, Clerk, Peon, and Cooking Staff in strict order', async () => {
+test('staff role helpers support HM, High School, Clerk, Peon, and Cooking Staff in strict order', async () => {
   const {
     STAFF_ROLES,
     normalizeStaffRole,
@@ -504,8 +504,9 @@ test('staff role helpers support HR, High School, Clerk, Peon, and Cooking Staff
     getStaffRoleBadgeLabel,
     sortFacultyByRoleOrder,
   } = await import('./portalLogic');
-  assert.deepEqual([...STAFF_ROLES], ['HR', 'High School', 'Clerk', 'Peon', 'Cooking Staff']);
-  assert.equal(normalizeStaffRole('HR'), 'HR');
+  assert.deepEqual([...STAFF_ROLES], ['HM', 'High School', 'Clerk', 'Peon', 'Cooking Staff']);
+  assert.equal(normalizeStaffRole('HM'), 'HM');
+  assert.equal(normalizeStaffRole('HR'), 'HM');
   assert.equal(normalizeStaffRole('Clerk'), 'Clerk');
   assert.equal(normalizeStaffRole('Peon'), 'Peon');
   assert.equal(normalizeStaffRole('Cooking Staff'), 'Cooking Staff');
@@ -514,12 +515,18 @@ test('staff role helpers support HR, High School, Clerk, Peon, and Cooking Staff
   assert.equal(normalizeStaffRole('Middle School'), 'High School');
   assert.equal(normalizeStaffRole('Science'), 'High School');
   assert.equal(normalizeStaffRole(undefined), 'High School');
+  assert.equal(isSpecialStaffRole('HM'), true);
   assert.equal(isSpecialStaffRole('HR'), true);
   assert.equal(isSpecialStaffRole('Clerk'), true);
   assert.equal(isSpecialStaffRole('Peon'), true);
   assert.equal(isSpecialStaffRole('Cooking Staff'), true);
   assert.equal(isSpecialStaffRole('High School'), false);
-  assert.equal(getStaffRoleBadgeLabel('HR'), 'HR');
+  assert.equal(getStaffRoleBadgeLabel('HM'), 'HM');
+  assert.equal(getStaffRoleBadgeLabel('HR'), 'HM');
+  const { formatStaffDisplayText } = await import('./portalLogic');
+  assert.equal(formatStaffDisplayText('Head / HR'), 'Head Master / HM');
+  assert.equal(formatStaffDisplayText('Headmaster / HR'), 'Head Master / HM');
+  assert.equal(formatStaffDisplayText('HR Office'), 'HM Office');
   assert.equal(getStaffRoleBadgeLabel('Clerk'), 'Clerk');
   assert.equal(getStaffRoleBadgeLabel('Peon'), 'Peon');
   assert.equal(getStaffRoleBadgeLabel('Cooking Staff'), 'Cooking');
@@ -865,6 +872,7 @@ test('teacher subject presets contain the 6 required school subjects and show st
   assert.equal(isTeacherRole('High School'), true);
   assert.equal(isTeacherRole('Science'), true);
   assert.equal(isTeacherRole(undefined), true);
+  assert.equal(isTeacherRole('HM'), false);
   assert.equal(isTeacherRole('HR'), false);
   assert.equal(isTeacherRole('Clerk'), false);
   assert.equal(isTeacherRole('Peon'), false);

@@ -96,19 +96,75 @@ test('buildVerifiedSchoolFallback answers enrollment and faculty questions from 
       },
     ],
     events: [{ title: 'Annual Day', eventDate: '2026-03-15', category: 'Annual Day', description: 'School celebration' }],
-    eventCategories: [],
+    eventCategories: [{ name: 'Annual Day' }],
     sports: [{ category: 'Athletics', playerName: 'Asha', rank: '1st', year: '2026', level: 'District' }],
     videos: [{ title: 'Annual Film', eventName: 'Annual Day', year: '2026', description: 'Highlights' }],
     students: [],
-    timeline: [{ year: '1971', title: 'Founded', category: 'Establishment', description: 'School founded' }],
-    drawings: [],
-    achievements: [],
+    timeline: [{ year: '1965', title: 'Founded', category: 'Establishment', description: 'School founded in 1965' }],
+    drawings: [{ title: 'Peacock Painting', artistName: 'Ravi', year: '2026', mediaType: 'image', description: 'Watercolour art' }],
+    achievements: [{ title: 'SSLC Topper Award', year: '2024', description: 'Taluk second topper honoured' }],
     isCloudInitialized: true,
     fetchedAt: '',
   };
 
+  samplePortal.faculty.push(
+    {
+      fullName: 'Headmaster Sir',
+      subject: 'School Leadership',
+      teachingLevel: 'HR',
+      department: 'HR & Office',
+      experienceYears: 20,
+      shortIntro: 'Leads Government High School Ranjol Kheni.',
+      achievements: 'State Education Excellence',
+    },
+    {
+      fullName: 'Lakshmi Devi',
+      subject: 'Mid-Day Meal Cook',
+      teachingLevel: 'Cooking Staff',
+      department: 'Mid-Day Meal Kitchen',
+      experienceYears: 10,
+      shortIntro: 'Prepares hygienic nutritious mid-day meals daily.',
+      achievements: 'Best Kitchen Hygiene Award',
+    },
+    {
+      fullName: 'Ramesh Naik',
+      subject: 'Campus Support',
+      teachingLevel: 'Peon',
+      department: 'School Office',
+      experienceYears: 14,
+      shortIntro: 'Handles campus support and exam arrangements.',
+      achievements: 'Service Commendation',
+    }
+  );
+
   const facultyReply = buildVerifiedSchoolFallback('Teacher List & Subjects?', samplePortal, true);
   assert.match(facultyReply, /Manjunatha N\. R\./);
+  assert.match(facultyReply, /\| HM \|/);
+  assert.doesNotMatch(facultyReply, /\| HR \|/);
+
+  const hmReply = buildVerifiedSchoolFallback('Who is the HM?', samplePortal, true);
+  assert.match(hmReply, /Headmaster Sir/);
+  assert.match(hmReply, /HM \(Headmaster \/ Headmistress\)/);
+  assert.doesNotMatch(hmReply, /\bHR\b/);
+
+  const cookReply = buildVerifiedSchoolFallback('Cooking staff details', samplePortal, true);
+  assert.match(cookReply, /Lakshmi Devi/);
+
+  const peonReply = buildVerifiedSchoolFallback('Who is the piyun?', samplePortal, true);
+  assert.match(peonReply, /Ramesh Naik/);
+
+  const historyReply = buildVerifiedSchoolFallback('School history since 1965', samplePortal, true);
+  assert.match(historyReply, /1965/);
+
+  const drawingReply = buildVerifiedSchoolFallback('Show drawings', samplePortal, true);
+  assert.match(drawingReply, /Peacock Painting/);
+
+  const achReply = buildVerifiedSchoolFallback('School achievements?', samplePortal, true);
+  assert.match(achReply, /SSLC Topper Award/);
+
+  const guideReply = buildVerifiedSchoolFallback('Where are the videos and drawings?', samplePortal, true);
+  assert.match(guideReply, /Event Video Archive/);
+  assert.match(guideReply, /Drawing Gallery/);
 
   const biodataReply = buildVerifiedSchoolFallback('Tell me about Manjunatha N. R.', samplePortal, true);
   assert.match(biodataReply, /Kuvempu University/);
@@ -120,6 +176,11 @@ test('buildVerifiedSchoolFallback answers enrollment and faculty questions from 
   assert.match(summary, /2025-2026/);
   assert.match(summary, /98\.08%/);
   assert.match(summary, /Annual Film/);
+  assert.match(summary, /Peacock Painting/);
+  assert.match(summary, /SSLC Topper Award/);
+  assert.match(summary, /HM \(Headmaster \/ Headmistress\)/);
+  assert.match(summary, /websiteSections/);
+  assert.doesNotMatch(summary, /"HR"/);
   assert.doesNotMatch(summary, /secret-cloud-name/);
   assert.doesNotMatch(summary, /secret-preset/);
 });

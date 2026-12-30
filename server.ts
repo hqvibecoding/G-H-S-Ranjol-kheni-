@@ -179,6 +179,21 @@ app.get('/api/cloudinary/status', (_req, res) => {
 let cachedPortalSnapshotVersion = -1;
 let cachedPortalJson = '';
 let cachedPortalEtag = '';
+let cachedAiSummaryVersion = -1;
+let cachedAiSummary = '';
+
+function getCachedAiPortalSummary(portalData: PublicPortalPayload | null, version = -1): string {
+  if (!portalData) return formatPortalContextSummary(null);
+  if (version >= 0 && version === cachedAiSummaryVersion && cachedAiSummary) {
+    return cachedAiSummary;
+  }
+  const summary = formatPortalContextSummary(portalData);
+  if (version >= 0) {
+    cachedAiSummary = summary;
+    cachedAiSummaryVersion = version;
+  }
+  return summary;
+}
 
 // High-concurrency CDN-cacheable public portal snapshot (protects Firestore quota for 20,000+ visitors)
 app.get('/api/public-portal', async (req, res) => {
@@ -222,6 +237,8 @@ app.post('/api/public-portal/invalidate', async (req, res) => {
   cachedPortalSnapshotVersion = -1;
   cachedPortalJson = '';
   cachedPortalEtag = '';
+  cachedAiSummaryVersion = -1;
+  cachedAiSummary = '';
   res.json({ invalidated: true });
 });
 
@@ -266,14 +283,16 @@ app.post('/api/ai/chat', async (req, res) => {
     };
 
     let portalData: PublicPortalPayload | null = portalCache.peek();
+    let portalVersion = portalData ? cachedPortalSnapshotVersion : -1;
     if (!portalData) {
-      // Wait up to 1500ms on cold start so the very first question has full teacher & school records
+      // Wait up to 1500ms on cold start so the very first question has full school & staff records
       try {
         const portalResult = await Promise.race([
           portalCache.get(),
           new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
         ]);
         portalData = portalResult ? portalResult.value : null;
+        portalVersion = portalResult ? portalResult.version : -1;
       } catch {
         portalData = null;
       }
@@ -285,7 +304,7 @@ app.post('/api/ai/chat', async (req, res) => {
     const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
     const useWebSearch = shouldUseWebSearch(lastUserMessage);
     const budgetTier = classifyQueryBudget(lastUserMessage);
-    const portalSummary = formatPortalContextSummary(portalData);
+    const portalSummary = getCachedAiPortalSummary(portalData, portalVersion);
     const systemInstruction = buildSchoolSystemInstruction(portalSummary, budgetTier, useWebSearch);
 
     const conversationText = messages
@@ -379,7 +398,7 @@ app.post('/api/ai/chat', async (req, res) => {
       for (const chunk of chunks) {
         if (clientDisconnected || res.writableEnded) break;
         writeSse({ text: chunk });
-        await new Promise((resolve) => setTimeout(resolve, 16));
+        await new Promise((resolve) => setTimeout(resolve, 12));
       }
     }
 

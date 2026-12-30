@@ -591,8 +591,8 @@ export function AdminDashboard({
     const defaultRoleLabel =
       role === 'High School'
         ? 'High School Teacher'
-        : role === 'HR'
-        ? 'Head / HR'
+        : role === 'HM'
+        ? 'Headmaster / Headmistress (HM)'
         : role === 'Clerk'
         ? 'Office Clerk'
         : role === 'Cooking Staff'
@@ -1085,7 +1085,7 @@ export function AdminDashboard({
             GOVT High School Admin Studio
           </h1>
           <p className="text-xs text-slate-500">
-            Manage HR, faculty, clerk, peon &amp; cooking staff profiles, events, sports, result banner, videos, and history.
+            Manage HM, faculty, clerk, peon &amp; cooking staff profiles, events, sports, result banner, videos, and history.
           </p>
         </div>
 
@@ -1389,7 +1389,7 @@ export function AdminDashboard({
                 Step 2 · High School Teachers &amp; Staff
               </h2>
               <p className="text-sm text-slate-600 mt-1">
-                Strictly for GOVT High School. Select the role (HR, Teacher, Clerk, Peon, or Cooking Staff), upload photo &amp; optional certificates.
+                Strictly for GOVT High School. Select the role (HM, Teacher, Clerk, Peon, or Cooking Staff), upload photo &amp; optional certificates.
               </p>
             </div>
             <span className="inline-flex items-center px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold">
@@ -1494,7 +1494,7 @@ export function AdminDashboard({
                     3. Select Role (High School) *
                   </label>
                   <span className="text-[11px] font-medium text-slate-500">
-                    Display order: HR → Teacher → Clerk → Peon → Cooking Staff
+                    Display order: HM → Teacher → Clerk → Peon → Cooking Staff
                   </span>
                 </div>
                 <div
@@ -1507,8 +1507,8 @@ export function AdminDashboard({
                     const active = normalizeStaffRole(facultyForm.teachingLevel) === role;
                     const displayLabel = role === 'High School' ? 'Teacher' : role;
                     const subLabel =
-                      role === 'HR'
-                        ? 'Head · Shown First'
+                      role === 'HM'
+                        ? 'Headmaster / HM · First'
                         : role === 'High School'
                         ? 'High School'
                         : role === 'Clerk'
@@ -1635,8 +1635,8 @@ export function AdminDashboard({
                     placeholder={
                       facultyForm.teachingLevel === 'Cooking Staff'
                         ? 'e.g., Mid-Day Meal Cook, Kitchen Assistant'
-                        : facultyForm.teachingLevel === 'HR'
-                        ? 'e.g., Headmaster / HR'
+                        : normalizeStaffRole(facultyForm.teachingLevel) === 'HM'
+                        ? 'e.g., Headmaster / Headmistress (HM)'
                         : facultyForm.teachingLevel === 'Clerk'
                         ? 'e.g., Office Clerk, Administration'
                         : 'e.g., Support Staff / Peon'

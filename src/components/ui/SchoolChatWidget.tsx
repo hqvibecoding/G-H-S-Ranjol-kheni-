@@ -19,13 +19,13 @@ interface ChatMessage {
 }
 
 const INITIAL_QUICK_PROMPTS = [
+  'HM, Clerk, Peon & Cooking Staff?',
+  'School History since 1965?',
   'Total Students & Classes?',
-  'Teacher List & Subjects?',
-  'Manjunatha N. R. biodata?',
-  'Sangram Mankare biodata?',
+  'Events, Videos & Drawings?',
   'SSLC Results & Highlights?',
-  'कक्षा और शिक्षक जानकारी?',
-  'ಯಾವ ತರಗತಿಗಳು ಇವೆ?',
+  'कक्षा और स्टाफ जानकारी?',
+  'ಶಾಲೆಯ ಇತಿಹಾಸ ಮತ್ತು ಸಿಬ್ಬಂದಿ?',
 ];
 
 function createMsgId(prefix: string): string {
@@ -39,7 +39,8 @@ export function SchoolChatWidget() {
     {
       id: 'welcome-msg',
       role: 'assistant',
-      content: '👋 Namaste! Welcome to Government High School Ranjolkheni. Ask me about any teacher’s full biodata, subjects, classes, enrollment stats, events, or SSLC highlights! 😊',
+      content:
+        'Namaste! Welcome to **Government High School, Ranjol Kheni** (Est. 1965). Ask me anything about our **HM, teachers, clerk, peon, cooking staff**, **history**, **events**, **videos**, **drawings**, **achievements**, **SSLC results**, or where anything is on this website!',
     },
   ]);
   const [input, setInput] = useState('');
@@ -162,7 +163,7 @@ export function SchoolChatWidget() {
           };
         });
       }
-    }, 18);
+    }, 14);
   };
 
   const handleSend = async (textToSend?: string) => {
@@ -175,8 +176,12 @@ export function SchoolChatWidget() {
 
     const userMsg: ChatMessage = { id: createMsgId('user'), role: 'user', content: query };
     const assistantMsgId = createMsgId('assistant');
+    // Skip static welcome greeting so prompt tokens stay lean for faster first-token replies
     const historyPayload = [
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
+      ...messages
+        .filter((m) => m.id !== 'welcome-msg' && m.content.trim().length > 0)
+        .slice(-10)
+        .map((m) => ({ role: m.role, content: m.content })),
       { role: 'user' as const, content: query },
     ];
 
@@ -323,6 +328,7 @@ export function SchoolChatWidget() {
           whileHover={{ scale: 1.05 }}
           whileTap={{ scale: 0.94 }}
           aria-label={isOpen ? 'Close AI Assistant' : 'Open GHS Ranjolkheni AI Assistant'}
+          data-testid="ai-chat-launcher"
           className="relative group flex items-center justify-center w-13 h-13 sm:w-16 sm:h-16 rounded-full bg-slate-950 text-white shadow-[0_18px_40px_-12px_rgba(15,23,42,0.65)] border-2 border-blue-500/80 cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/50"
         >
           <div className="relative flex items-center justify-center w-full h-full rounded-full bg-gradient-to-tr from-slate-900 via-slate-950 to-blue-950">
@@ -369,21 +375,22 @@ export function SchoolChatWidget() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.97 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed bottom-20 sm:bottom-24 right-3 left-3 sm:left-auto sm:right-6 z-50 w-auto sm:w-[420px] h-[72svh] sm:h-[560px] max-h-[82svh] bg-slate-950 text-slate-100 rounded-3xl shadow-2xl border border-slate-800 flex flex-col overflow-hidden"
+            className="fixed bottom-[4.75rem] sm:bottom-24 right-3 sm:right-6 z-50 w-[min(312px,calc(100vw-24px))] sm:w-[390px] h-[min(410px,54dvh)] sm:h-[530px] max-h-[56dvh] sm:max-h-[76dvh] bg-slate-950 text-slate-100 rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-800 flex flex-col overflow-hidden"
+            data-testid="ai-chat-window"
           >
             {/* Header */}
-            <div className="px-5 py-4 bg-gradient-to-r from-slate-900 via-slate-950 to-blue-950 text-white flex items-center justify-between shrink-0 border-b border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className="relative w-11 h-11 rounded-2xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 shadow-inner">
-                  <GraduationCap className="w-6 h-6" />
-                  <Sparkles className="absolute -top-1 -right-1 w-3 h-3 text-amber-400" />
+            <div className="px-3.5 py-2.5 sm:px-5 sm:py-3.5 bg-gradient-to-r from-slate-900 via-slate-950 to-blue-950 text-white flex items-center justify-between shrink-0 border-b border-slate-800">
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                <div className="relative w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 shadow-inner shrink-0">
+                  <GraduationCap className="w-4.5 h-4.5 sm:w-5.5 sm:h-5.5" />
+                  <Sparkles className="absolute -top-1 -right-1 w-2.5 h-2.5 sm:w-3 sm:h-3 text-amber-400" />
                 </div>
-                <div>
-                  <h3 className="font-display text-base sm:text-lg font-semibold leading-tight text-white flex items-center gap-1.5">
-                    <span>GHS Ranjolkheni AI</span>
-                    <span className="inline-block w-2 h-2 rounded-full bg-emerald-400" />
+                <div className="min-w-0">
+                  <h3 className="font-display text-sm sm:text-base font-semibold leading-tight text-white flex items-center gap-1.5 truncate">
+                    <span className="truncate">GHS Ranjolkheni AI</span>
+                    <span className="inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-400 shrink-0" />
                   </h3>
-                  <p className="text-[11px] text-slate-400 font-medium">
+                  <p className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">
                     Official Multilingual School Assistant
                   </p>
                 </div>
@@ -392,9 +399,9 @@ export function SchoolChatWidget() {
                 type="button"
                 onClick={() => setIsOpen(false)}
                 aria-label="Close chat"
-                className="w-9 h-9 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer border border-slate-800"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer border border-slate-800 shrink-0 ml-2"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
             </div>
 
@@ -402,7 +409,7 @@ export function SchoolChatWidget() {
             <div
               ref={threadRef}
               onScroll={handleThreadScroll}
-              className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-950"
+              className="flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-2.5 sm:space-y-3.5 bg-slate-950"
             >
               {messages.map((m) => (
                 <div
@@ -428,7 +435,20 @@ export function SchoolChatWidget() {
                             <span>{m.searchStatus}</span>
                           </div>
                         )}
-                        <ChatMarkdown content={m.content} isStreaming={m.isStreaming} />
+                        {m.isStreaming && !m.content && !m.searchStatus ? (
+                          <div
+                            className="inline-flex items-center gap-1.5 py-1.5 px-1 text-slate-400 text-xs"
+                            aria-live="polite"
+                            data-testid="ai-typing-indicator"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce [animation-delay:-0.25s]" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce [animation-delay:-0.12s]" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce" />
+                            <span className="ml-1 text-[11px] font-medium text-slate-400">Replying...</span>
+                          </div>
+                        ) : (
+                          <ChatMarkdown content={m.content} isStreaming={m.isStreaming} />
+                        )}
                         {Array.isArray(m.sources) && m.sources.length > 0 && (
                           <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex flex-wrap gap-1.5">
                             {m.sources.slice(0, 4).map((src, sIdx) => (
@@ -457,14 +477,14 @@ export function SchoolChatWidget() {
 
             {/* Quick Suggestion Chips */}
             {quickPrompts.length > 0 && (
-              <div className="px-3 py-2 bg-slate-900 border-t border-slate-800 flex gap-1.5 overflow-x-auto hide-scrollbar shrink-0">
+              <div className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-slate-900 border-t border-slate-800 flex gap-1.5 overflow-x-auto hide-scrollbar shrink-0">
                 {quickPrompts.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => handleSend(prompt)}
                     disabled={loading}
-                    className="px-3 py-1.5 rounded-full bg-slate-950 border border-slate-800 text-[11px] font-medium text-slate-300 hover:text-white hover:border-blue-500/50 hover:bg-slate-900 whitespace-nowrap transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                    className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full bg-slate-950 border border-slate-800 text-[10px] sm:text-[11px] font-medium text-slate-300 hover:text-white hover:border-blue-500/50 hover:bg-slate-900 whitespace-nowrap transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                   >
                     {prompt}
                   </button>
@@ -482,28 +502,28 @@ export function SchoolChatWidget() {
                   handleSend();
                 }
               }}
-              className="p-3 bg-slate-900 border-t border-slate-800 flex items-center gap-2 shrink-0"
+              className="p-2 sm:p-3 bg-slate-900 border-t border-slate-800 flex items-center gap-1.5 sm:gap-2 shrink-0"
             >
               <input
                 type="text"
-                placeholder="Ask in English, हिंदी, ಕನ್ನಡ, తెలుగు..."
+                placeholder="Ask in English, हिंदी, ಕನ್ನಡ..."
                 value={input}
                 maxLength={4000}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={loading}
-                className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-800 bg-slate-950 text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                className="flex-1 min-w-0 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-slate-800 bg-slate-950 text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
               />
               <button
                 type="submit"
                 disabled={!loading && !input.trim()}
                 aria-label={loading ? 'Stop generation' : 'Send message'}
-                className={`inline-flex items-center justify-center w-10 h-10 rounded-xl text-white transition-colors shrink-0 cursor-pointer shadow-sm ${
+                className={`inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-xl text-white transition-colors shrink-0 cursor-pointer shadow-sm ${
                   loading
                     ? 'bg-rose-600 hover:bg-rose-500'
                     : 'bg-blue-600 hover:bg-blue-500 disabled:opacity-50'
                 }`}
               >
-                {loading ? <Square className="w-4 h-4 fill-current" /> : <Send className="w-4 h-4" />}
+                {loading ? <Square className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" /> : <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
               </button>
             </form>
           </motion.div>
